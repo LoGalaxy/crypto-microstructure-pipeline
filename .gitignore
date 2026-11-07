@@ -218,3 +218,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# data and heavy outputs
+data/
+checkpoints/
+*.parquet
+*.zip
+*.csv
+!results/**/*.csv
+
+# Secrets and local environnement
+.env
+
+# System
+.DS_Store

@@ -1,0 +1,11 @@
+pyspark==3.5.*
+confluent-kafka
+pyarrow
+pandas
+duckdb
+polars
+psycopg2-binary
+requests
+matplotlib
+scipy
+pytest
