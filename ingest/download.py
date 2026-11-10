@@ -49,7 +49,7 @@ def download_file(url: str, dest: Path, session: requests.Session) -> Path:
             for cont in it:
                 file.write(cont)
 
-        tmp.rename(dest)
+        tmp.replace(dest)
         return dest
 
 def sha256_of(path: Path) -> str:
