@@ -22,13 +22,16 @@ under "Decisions and findings".
   - Development day: BTCUSDT 2026-11-01
 - 2026-11-10: BTCUSDT 2026-11-01: CSV 34 MB -> Parquet 5.5 MB (ratio ~6.2, zstd); 408,526 rows in both; 0 trade-id gaps; share of is_buyer_maker 0.4877 matches the CSV.
 - 2026-11-10: Tools display timestamps in the local time zone (UTC+8). Data is stored in UTC; force UTC in DuckDB (SET TimeZone) and Spark (spark.sql.session.timeZone).
+- 2026-11-11: Kafka message format: JSON {symbol, agg_trade_id, price, quantity, first_trade_id, last_trade_id, time_us, is_buyer_maker}; key = symbol; event_time recomputed by Spark from time_us.
+- 2026-11-11: With key = symbol, one symbol uses a single partition (ordering preserved). E2 (partition scaling) needs several symbols.
+- 2026-11-11: Producer settings: linger.ms=5, batch.size=1 MB, compression lz4. Replay of BTCUSDT 2026-11-01 (408,526 msgs) at max speed: <x> s, <y> msg/s on a MacBook.
 
 ## Sessions
 
-### 2026-11-09 --- T04 (Louis)
-Done: T03
+### 2026-11-09 --- T06 (Louis)
+Done: T06
 Blocked: /
-Next: T04
+Next: T06
 Time spent: <x>2.5h
 
 ## Quick start (in progress)
