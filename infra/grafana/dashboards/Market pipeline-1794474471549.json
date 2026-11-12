@@ -248,7 +248,7 @@
           }
         }
       ],
-      "title": "Times Series",
+      "title": "Trades per minute",
       "type": "timeseries"
     },
     {
@@ -329,7 +329,7 @@
           }
         }
       ],
-      "title": "Panel Title",
+      "title": "Bars stored",
       "type": "stat"
     }
   ],
@@ -363,6 +363,6 @@
   "timezone": "utc",
   "title": "Market pipeline",
   "uid": "eg427gcbw1logb",
-  "version": 2,
+  "version": 3,
   "weekStart": ""
 }
