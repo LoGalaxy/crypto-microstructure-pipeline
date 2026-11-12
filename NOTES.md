@@ -30,13 +30,19 @@ under "Decisions and findings".
 - 2026-11-11: Spark session time zone forced to UTC. maxOffsetsPerTrigger=50000 so the backlog is processed in regular micro-batches.
 - 2026-11-11: In append mode with a watermark, the last window(s) of a replay are never emitted (watermark stops advancing when data stops). Expected; explains a small streaming-vs-batch difference at T19.
 - 2026-11-11: Spark bars for BTCUSDT 2026-11-01 00:00-00:04 identical to DuckDB reference (open/high/low/close/counts; volume equal up to float rounding).
+- 2026-11-12: Bars written to TimescaleDB hypertable bars_1m (1-day chunks), primary key (symbol, window_start).
+- 2026-11-12: Sink = foreachBatch + psycopg2 upsert (INSERT ... ON CONFLICT DO UPDATE), not Spark JDBC: JDBC cannot upsert, and bars are small (< a few hundred rows per micro-batch). Checkpoint (at-least-once replay) + idempotent upsert = effectively exactly-once.
+- 2026-11-12: Pitfall: PySpark collect() converts timestamps to naive datetimes in the machine's local zone (UTC+8), not the Spark session zone. Timestamps are transferred as unix_micros and rebuilt as UTC-aware datetimes.
+- 2026-11-12: Checkpoint must be deleted together with the table after a topic reset or a query change (streaming/reset_bars.sh).
+- 2026-11-12: Full day BTCUSDT 2026-11-01: <n> bars (00:00-23:58 UTC), 0 duplicates; stop/restart test gives the same total.
+- 2026-11-12: Kafka retention (24 h) silently deleted the replayed day: end offset stayed at 408,526 but the log start offset moved to the end, so "earliest" pointed past all data. Retention raised to 168 h; count_topic.sh now reports available messages (end - start).
 
 ## Sessions
 
-### 2026-11-09 --- T07 (Louis)
-Done: T07
-Blocked: /
-Next: T07
+### 2026-11-09 --- T08 (Louis)
+Done: T08
+Blocked: Kafka retention of one day -> clear the yesterday retention and batches where hence empty, add to change retention for a longer period to make this problem happen less often and to replay days less often
+Next: T09
 Time spent: <x>2h
 
 ## Quick start (in progress)
