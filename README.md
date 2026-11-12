@@ -17,5 +17,6 @@ COMP4651 course project (HKUST, 2026). Work in progress.
     ./streaming/run_local.sh streaming/kafka_console.py --topic smoke-test
 
 Grafana: http://localhost:3000 (admin / admin)
+Dashboard: http://localhost:3000 -> Dashboards -> Pipeline -> Market pipeline (admin / admin)
 
 Stop everything: `docker compose -f infra/docker-compose.yml down`
