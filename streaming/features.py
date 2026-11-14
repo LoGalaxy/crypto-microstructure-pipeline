@@ -13,7 +13,8 @@ TRADE_SCHEMA: StructType = StructType([
     StructField("time_us", LongType()),
     StructField("price", DoubleType()),
     StructField("quantity", DoubleType()),
-    StructField("is_buyer_maker", BooleanType())
+    StructField("is_buyer_maker", BooleanType()),
+    StructField("t_produce", LongType()),
     ]) 
 
 

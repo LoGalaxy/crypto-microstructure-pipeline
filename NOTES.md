@@ -41,14 +41,21 @@ under "Decisions and findings".
 - 2026-11-12: End-to-end demo: full day replayed and processed in ~<x> s; dashboard fills live (5 s refresh).
 - 2026-11-13: Unit tests (pytest, tests/test_features.py) on hand-written trades: types and µs time unit, malformed messages dropped, producer/Spark JSON contract, open/close by event time with shuffled rows, same-microsecond tie-break, window boundaries, counts and volume, symbol separation, signed quantity.
 - 2026-11-13: Mutation check: inverting the is_buyer_maker sign makes test_signed_quantity fail.
-
+- 2026-11-14: Producer v2: replay clock (due = wall_start + (event - first_event) / speed), waits with producer.poll (serves callbacks), only for gaps > 1 ms; measures max lateness to detect when the producer itself is the bottleneck.
+- 2026-11-14: Producer v2: replay clock (due = wall_start + (event - first_event) / speed); waits with producer.poll (serves delivery callbacks) only for gaps > 1 ms; reports effective speed-up and max lateness, to detect when the producer itself is the bottleneck.
+- 2026-11-14: Messages now carry t_produce (epoch µs, wall clock at send time); TRADE_SCHEMA extended. perf_counter for durations, time.time_ns for timestamps.
+- 2026-11-14: Multi-symbol replay interleaved by (time_us, symbol, agg_trade_id). ETHUSDT 2026-11-01: 242,130 aggTrades.
+- 2026-11-14: Pacing accuracy: 10 min of BTCUSDT (2,656 msgs) at x10 -> 60.0 s wall time, effective speed-up 10.0x, max lateness 12.1 ms.
+- 2026-11-14: Producer ceiling (max speed, MacBook, local Kafka): BTCUSDT + ETHUSDT full day, 650,656 msgs in 2.1 s -> ~308k msg/s, effective speed-up ~40,900x. Upper bound of the load generator for E1.
+- 2026-11-14: Partitioning with key = symbol: ETHUSDT -> partition 0, BTCUSDT -> partition 3; partitions 1 and 2 unused. With few keys, partition usage depends on the key hash; E2 needs enough symbols to use all partitions.
+- 2026-11-14: Pitfall: topic not reset between tests -> the 10-minute x10 test messages stayed in the topic and would be counted twice by Spark. Always reset topic + checkpoint + table before an end-to-end run.
 ## Sessions
 
-### 2026-11-09 --- T10 (Louis)
-Done: T10
-Blocked: /
-Next: T11
-Time spent: <x> /
+### 2026-11-14 — T12 (Louis)
+Done: replay producer v2 (speed factor, multi-symbol, t_produce, --minutes); ETHUSDT downloaded and converted; pacing verified at x10; max-speed ceiling measured.
+Blocked: infinite wait loop (remaining time not recomputed); 'max' mode returned the clock value as lateness; CLI option name mismatch (--symbol vs --symbols). All fixed.
+Next: T13 (all window features: VWAP, signed volume, OFI, 1 s and 1 min windows).
+Time spent: 3h.
 
 ## Quick start (in progress)
 
