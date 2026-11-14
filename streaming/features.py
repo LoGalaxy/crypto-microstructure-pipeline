@@ -47,3 +47,11 @@ def ohlcv_bars(trades: DataFrame, window: str) -> DataFrame:
            "symbol", "open", "high", "low", "close", "volume", "n_agg_trades", "n_trades"
          )
     )
+
+def add_signed_quantity(trades: DataFrame) -> DataFrame:
+    """Add signed_quantity: -quantity for aggressive sells (is_buyer_maker true),
+    +quantity for aggressive buys."""
+    return trades.withColumn(
+        "signed_quantity",
+        F.when(F.col("is_buyer_maker"), -F.col("quantity")).otherwise(F.col("quantity")),
+    )

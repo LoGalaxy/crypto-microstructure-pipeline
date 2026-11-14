@@ -39,14 +39,16 @@ under "Decisions and findings".
 - 2026-11-12: Grafana fully provisioned from the repo (data source uid "timescaledb", dashboards from infra/grafana/dashboards). Grafana reaches the DB at timescaledb:5432 (container network), not localhost.
 - 2026-11-12: Dashboard "Market pipeline": candlestick OHLC, trades per minute, pipeline stats. Time zone UTC and absolute range 2026-11-01 saved with the dashboard (data is historical).
 - 2026-11-12: End-to-end demo: full day replayed and processed in ~<x> s; dashboard fills live (5 s refresh).
+- 2026-11-13: Unit tests (pytest, tests/test_features.py) on hand-written trades: types and µs time unit, malformed messages dropped, producer/Spark JSON contract, open/close by event time with shuffled rows, same-microsecond tie-break, window boundaries, counts and volume, symbol separation, signed quantity.
+- 2026-11-13: Mutation check: inverting the is_buyer_maker sign makes test_signed_quantity fail.
 
 ## Sessions
 
-### 2026-11-09 --- T08 (Louis)
-Done: T08
-Blocked: Kafka retention of one day -> clear the yesterday retention and batches where hence empty, add to change retention for a longer period to make this problem happen less often and to replay days less often
-Next: T09
-Time spent: <x>2h
+### 2026-11-09 --- T10 (Louis)
+Done: T10
+Blocked: /
+Next: T11
+Time spent: <x> /
 
 ## Quick start (in progress)
 
