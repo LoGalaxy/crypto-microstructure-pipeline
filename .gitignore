@@ -232,3 +232,6 @@ checkpoints/
 
 # System
 .DS_Store
+# Run logs and raw benchmark output
+logs/
+results/raw/
