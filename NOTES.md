@@ -66,6 +66,9 @@ under "Decisions and findings".
 - 2026-11-23: Latency, x10 (BTCUSDT + ETHUSDT, first 30 min of 2026-11-01, 13,435 msgs in 180.0 s, defaults 50,000 / 5 s / 10 s, job started before the producer): bars_1m 58 bars p50 8,445 ms, p95 10,867 ms, p99 11,373 ms, max 11,398 ms; bars_1s 3,230 bars p50 8,873 ms, p95 11,145 ms, p99 11,338 ms, max 11,825 ms. 39 micro-batches per query, mean duration 233 ms (1m) / 247 ms (1s). 0 rows dropped by the watermark. At x10 the 10 s watermark costs 1 s of wall time; the rest is the trigger (5 s) plus the one-batch delay above.
 - 2026-11-23: Latency, max speed (full day, 650,656 msgs produced in 2.1 s, same defaults, job started before the producer, so the job sees a backlog): bars_1m 2,872 bars p50 38,492 ms, p95 63,272 ms, p99 67,753 ms, max 72,158 ms; bars_1s 127,624 bars p50 33,812 ms, p95 63,282 ms, p99 67,780 ms, max 72,158 ms. 16 micro-batches per query (cap 50,000 offsets / 5 s), mean duration 565 ms (1m) / 908 ms (1s): latency is the backlog drained at the configured cap, not processing time.
 - 2026-11-23: The same max-speed run reproduces the backlog watermark loss: ETHUSDT 1,433 one-minute bars and 241,396 trades in bars_1m (605 fewer than the live run with the cap lifted), 50,155 one-second bars (233 fewer). Spark reports numRowsDroppedByWatermark = 7 (bars_1m) and 233 (bars_1s); BTCUSDT is unaffected.
+- 2026-11-23: Tunables of the streaming job in config/pipeline.toml (read with tomllib by streaming/pipeline_config.py): Kafka bootstrap, topic, starting offsets, max_offsets_per_trigger, trigger, watermark, window labels, checkpoint root, DSN. Precedence: built-in defaults < file (or --config path) < PG_DSN < command line. Unknown keys in the file are an error (catches typos); a test keeps the committed file equal to the built-in defaults. .env.example documents PG_DSN. The producer keeps its own command-line options (its settings are per-run experiment parameters).
+- 2026-11-23: Restart test (streaming/restart_test.sh, BTCUSDT + ETHUSDT 2026-11-01, defaults): the topic is filled once; run A uninterrupted; run B killed with SIGKILL after 5 committed bars_1m batches (bars_1s had 4: its batch 4 was in progress), then restarted. Run B resumed at batch 5 (bars_1m) and re-executed batch 4 (bars_1s) from the offset log; input rows 249,995 + 400,661 and 199,996 + 450,660 = 650,656 for each query. Result identical to run A: bars_1m 2,872 bars / 649,819 trades, bars_1s 127,624 bars / 649,891 trades, same md5 of (symbol, window_start, OHLC, counts), 0 duplicates. PASSED.
+- 2026-11-23: The restart reference run is a backlog run with the default cap, so it includes the deterministic ETHUSDT watermark loss: the batch plan (offsets per batch) is written to the offset log before processing and replayed identically after a restart, so the loss is reproduced exactly and does not break the comparison.
 ## Sessions
 
 ### 2026-11-14 — T12 (Louis)
@@ -83,6 +86,11 @@ Next: T15 (latency instrumentation, progress log).
 Done: batch_metrics table and bar_latency view (migration 003), metrics written by the sink, StreamingQueryListener progress log (--progress-log), streaming/latency_report.sh (p50/p95/p99/max per table, batch durations per query); unit test of the progress log with a real watermark drop (18 tests). Latency measured at x10 and at max speed.
 Blocked: nothing. Found that Spark 3.5 filters late rows against the previous batch's watermark and that numRowsDroppedByWatermark counts aggregated rows, not trades.
 Next: T16 (config file, restart test).
+
+### 2026-11-23 — T16
+Done: config/pipeline.toml with tomllib loader and command-line overrides, .env.example, 7 config tests (25 in total); streaming/restart_test.sh (SIGKILL mid-replay, restart, compare with an uninterrupted run): passed.
+Blocked: nothing.
+Next: T17 (Spark batch job on Parquet).
 
 ## Quick start (in progress)
 

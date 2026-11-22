@@ -19,4 +19,7 @@ COMP4651 course project (HKUST, 2026). Work in progress.
 Grafana: http://localhost:3000 (admin / admin)
 Dashboard: http://localhost:3000 -> Dashboards -> Pipeline -> Market pipeline (admin / admin)
 
+Streaming job settings: `config/pipeline.toml` (command-line options override it,
+`PG_DSN` overrides the database DSN, see `.env.example`).
+
 Stop everything: `docker compose -f infra/docker-compose.yml down`

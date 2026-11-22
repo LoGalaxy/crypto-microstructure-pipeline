@@ -17,8 +17,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.streaming import StreamingQuery, StreamingQueryListener
 
 from features import BAR_COLUMNS, ohlcv_bars, parse_trades
-
-DEFAULT_DSN = "host=localhost port=5432 dbname=market user=pipeline password=pipeline"
+from pipeline_config import load_config
 
 # Window label -> Spark window duration. The label names the table and the checkpoint.
 WINDOWS: dict[str, str] = {"1s": "1 second", "1m": "1 minute"}
@@ -49,25 +48,35 @@ def build_upsert_sql(table: str, columns: list[str],
             + ",\n    ".join(updates))
 
 
-def parse_args() -> argparse.Namespace:
-    """Options: --bootstrap (localhost:9092), --topic (trades), --windows (1s 1m),
-    --watermark ("10 seconds"), --trigger ("5 seconds"), --starting-offsets (earliest),
-    --max-offsets (50000), --sink (db|console), --checkpoint-root (checkpoints),
-    --dsn (env PG_DSN or the local default), --progress-log (JSON-lines file, optional)."""
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--bootstrap", default="localhost:9092")
-    parser.add_argument("--topic", default="trades")
-    parser.add_argument("--windows", nargs="+", choices=sorted(WINDOWS), default=["1s", "1m"])
-    parser.add_argument("--watermark", default="10 seconds")
-    parser.add_argument("--trigger", default="5 seconds")
-    parser.add_argument("--starting-offsets", default="earliest")
-    parser.add_argument("--max-offsets", default=50000, type=int)
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Options (defaults from config/pipeline.toml, see pipeline_config): --config,
+    --bootstrap, --topic, --windows (1s 1m), --watermark, --trigger, --starting-offsets,
+    --max-offsets, --sink (db|console), --checkpoint-root, --dsn (PG_DSN overrides the
+    file), --progress-log (JSON-lines file, optional). Command-line values win."""
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--config", default=None)
+    known, _ = pre.parse_known_args(argv)
+    defaults = load_config(known.config)
+
+    parser = argparse.ArgumentParser(parents=[pre])
+    parser.add_argument("--bootstrap")
+    parser.add_argument("--topic")
+    parser.add_argument("--windows", nargs="+", choices=sorted(WINDOWS))
+    parser.add_argument("--watermark")
+    parser.add_argument("--trigger")
+    parser.add_argument("--starting-offsets")
+    parser.add_argument("--max-offsets", type=int)
     parser.add_argument("--sink", choices=["console", "db"], default="db")
-    parser.add_argument("--checkpoint-root", default="checkpoints")
-    parser.add_argument("--dsn", default=os.environ.get("PG_DSN", DEFAULT_DSN))
+    parser.add_argument("--checkpoint-root")
+    parser.add_argument("--dsn")
     parser.add_argument("--progress-log", default=None,
                         help="append every query progress event as one JSON line to this file")
-    return parser.parse_args()
+    parser.set_defaults(**defaults)
+    args = parser.parse_args(argv)
+    unknown = set(args.windows) - set(WINDOWS)
+    if unknown:
+        parser.error(f"unknown window label(s) {sorted(unknown)}; choose from {sorted(WINDOWS)}")
+    return args
 
 
 def build_spark(app_name: str) -> SparkSession:
@@ -213,6 +222,8 @@ def start_db_query(bars: DataFrame, name: str, table: str, trigger: str,
 def main() -> None:
     """Read -> parse -> watermark -> one bar query per window size; stop on Ctrl+C."""
     args = parse_args()
+    print(f"config: windows={args.windows} trigger={args.trigger} watermark={args.watermark} "
+          f"max_offsets={args.max_offsets} topic={args.topic} checkpoint_root={args.checkpoint_root}")
     spark = build_spark("bars-job")
     if args.progress_log:
         spark.streams.addListener(ProgressLogger(args.progress_log))

@@ -1,0 +1,19 @@
+# Pipeline configuration (read by streaming/bars_job.py with tomllib).
+# Command-line options override these values; PG_DSN overrides [database].dsn.
+# Local development defaults only: no secrets.
+
+[kafka]
+bootstrap = "localhost:9092"
+topic = "trades"
+starting_offsets = "earliest"
+# Caps every micro-batch (rate = max_offsets_per_trigger / trigger interval).
+max_offsets_per_trigger = 50000
+
+[streaming]
+trigger = "5 seconds"
+watermark = "10 seconds"
+windows = ["1s", "1m"]            # labels: 1s -> bars_1s, 1m -> bars_1m
+checkpoint_root = "checkpoints"
+
+[database]
+dsn = "host=localhost port=5432 dbname=market user=pipeline password=pipeline"
