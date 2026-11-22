@@ -1,5 +1,7 @@
 """Shared pytest fixtures and helpers for the feature tests."""
 import json
+import os
+import sys
 
 import pytest
 from pyspark.sql import DataFrame, SparkSession
@@ -7,6 +9,9 @@ from pyspark.sql import functions as F
 
 T0_US = 1_793_491_200_000_000      # 2026-11-01 00:00:00 UTC, in microseconds
 SECOND_US = 1_000_000
+
+# Spark workers must use the same Python as the tests, even without an activated venv.
+os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
 
 
 @pytest.fixture(scope="session")
@@ -26,7 +31,7 @@ def spark() -> SparkSession:
 
 def make_message(price: float, time_us: int, agg_id: int, quantity: float = 1.0,
                  is_buyer_maker: bool = False, symbol: str = "BTCUSDT",
-                 n_trades: int = 1) -> str:
+                 n_trades: int = 1, t_produce: int | None = None) -> str:
     """Return one trade as the JSON string the replay producer would send."""
     first_id = agg_id * 1000
     trade = {
@@ -39,6 +44,8 @@ def make_message(price: float, time_us: int, agg_id: int, quantity: float = 1.0,
         "time_us": time_us,
         "is_buyer_maker": is_buyer_maker,
     }
+    if t_produce is not None:
+        trade["t_produce"] = t_produce
     return json.dumps(trade)
 
 

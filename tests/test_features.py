@@ -3,7 +3,7 @@ import pytest
 from pyspark.sql import functions as F
 
 from conftest import SECOND_US, T0_US, collect_bars, make_message, raw_df
-from features import add_signed_quantity, ohlcv_bars, parse_trades
+from features import BAR_COLUMNS, add_signed_quantity, ohlcv_bars, parse_trades
 from replay import to_message
 
 
@@ -11,10 +11,10 @@ from replay import to_message
 # Local helper: parse -> 1-minute bars -> sorted dicts
 # ---------------------------------------------------------------------------
 
-def bars_for(spark, messages: list[str]) -> list[dict]:
-    """Parse the messages, aggregate 1-minute bars, return them as sorted dicts."""
+def bars_for(spark, messages: list[str], window: str = "1 minute") -> list[dict]:
+    """Parse the messages, aggregate bars (1 minute by default), return them as sorted dicts."""
     trades = parse_trades(raw_df(spark, messages))
-    return collect_bars(ohlcv_bars(trades, "1 minute"))
+    return collect_bars(ohlcv_bars(trades, window))
 
 
 # ---------------------------------------------------------------------------
@@ -158,3 +158,87 @@ def test_signed_quantity(spark):
 
     assert rows[0]["signed_quantity"] == -2.0
     assert rows[1]["signed_quantity"] == 2.0
+
+
+# ---------------------------------------------------------------------------
+# 4. Order-flow features (T13): VWAP, buy/sell volume, OFI, 1-second bars
+# ---------------------------------------------------------------------------
+
+def test_bar_columns_order(spark):
+    trades = parse_trades(raw_df(spark, [make_message(price=100.0, time_us=T0_US, agg_id=1)]))
+
+    assert ohlcv_bars(trades, "1 minute").columns == BAR_COLUMNS
+
+
+def test_vwap_and_quote_volume(spark):
+    messages = [
+        make_message(price=100.0, time_us=T0_US + 1 * SECOND_US, agg_id=1, quantity=1.0),
+        make_message(price=110.0, time_us=T0_US + 2 * SECOND_US, agg_id=2, quantity=3.0),
+    ]
+    bar = bars_for(spark, messages)[0]
+
+    assert bar["quote_volume"] == pytest.approx(430.0)       # 100 * 1 + 110 * 3
+    assert bar["vwap"] == pytest.approx(107.5)               # 430 / 4, not the plain mean 105
+
+
+def test_buy_sell_volume_and_ofi(spark):
+    messages = [
+        make_message(price=100.0, time_us=T0_US + 1 * SECOND_US, agg_id=1, quantity=0.5,
+                     is_buyer_maker=False),                  # aggressive buy
+        make_message(price=100.0, time_us=T0_US + 2 * SECOND_US, agg_id=2, quantity=0.2,
+                     is_buyer_maker=True),                   # aggressive sell
+        make_message(price=100.0, time_us=T0_US + 3 * SECOND_US, agg_id=3, quantity=0.3,
+                     is_buyer_maker=False),                  # aggressive buy
+    ]
+    bar = bars_for(spark, messages)[0]
+
+    assert bar["buy_volume"] == pytest.approx(0.8)
+    assert bar["sell_volume"] == pytest.approx(0.2)
+    assert bar["signed_volume"] == pytest.approx(0.6)
+    assert bar["ofi"] == pytest.approx(0.6)                  # (0.8 - 0.2) / 1.0
+
+
+def test_ofi_bounds(spark):
+    only_sells = [make_message(price=100.0, time_us=T0_US + i * SECOND_US, agg_id=i,
+                               quantity=0.1 * i, is_buyer_maker=True) for i in range(1, 4)]
+    only_buys = [make_message(price=100.0, time_us=T0_US + 60 * SECOND_US + i * SECOND_US,
+                              agg_id=10 + i, quantity=0.1 * i) for i in range(1, 4)]
+    mixed = [make_message(price=100.0, time_us=T0_US + 120 * SECOND_US + i * SECOND_US,
+                          agg_id=20 + i, quantity=0.37 * i, is_buyer_maker=(i % 3 == 0))
+             for i in range(1, 20)]
+    bars = bars_for(spark, only_sells + only_buys + mixed)
+
+    assert [round(b["ofi"], 12) for b in bars[:2]] == [-1.0, 1.0]
+    assert all(-1.0 <= b["ofi"] <= 1.0 for b in bars)
+    assert -1.0 < bars[2]["ofi"] < 1.0
+
+
+def test_one_second_boundaries(spark):
+    messages = [
+        make_message(price=100.0, time_us=T0_US + SECOND_US - 1, agg_id=1),   # 00:00:00.999999
+        make_message(price=101.0, time_us=T0_US + SECOND_US, agg_id=2),       # 00:00:01.000000
+        make_message(price=102.0, time_us=T0_US + SECOND_US + 1, agg_id=3),   # 00:00:01.000001
+    ]
+    bars = bars_for(spark, messages, window="1 second")
+
+    assert [b["window_start"] for b in bars] == [T0_US, T0_US + SECOND_US]
+    assert [b["window_end"] - b["window_start"] for b in bars] == [SECOND_US, SECOND_US]
+    assert [b["n_agg_trades"] for b in bars] == [1, 2]
+    assert (bars[1]["open"], bars[1]["close"]) == (101.0, 102.0)
+
+
+def test_max_t_produce(spark):
+    with_produce = [
+        make_message(price=100.0, time_us=T0_US + 1 * SECOND_US, agg_id=1, t_produce=5_000),
+        make_message(price=100.0, time_us=T0_US + 2 * SECOND_US, agg_id=2, t_produce=9_000),
+        make_message(price=100.0, time_us=T0_US + 3 * SECOND_US, agg_id=3, t_produce=7_000),
+    ]
+    assert bars_for(spark, with_produce)[0]["max_t_produce"] == 9_000
+
+    # Producer timestamp absent from the message: null, not an error
+    assert bars_for(spark, [make_message(price=100.0, time_us=T0_US, agg_id=1)])[0]["max_t_produce"] is None
+
+    # Batch input (Parquet) has no t_produce column at all
+    trades = parse_trades(raw_df(spark, [make_message(price=100.0, time_us=T0_US, agg_id=1)]))
+    bars = collect_bars(ohlcv_bars(trades.drop("t_produce"), "1 minute"))
+    assert bars[0]["max_t_produce"] is None
