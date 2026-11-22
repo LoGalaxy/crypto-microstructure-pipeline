@@ -18,15 +18,33 @@ TRADE_SCHEMA: StructType = StructType([
     ]) 
 
 
+TRADE_COLUMNS: list[str] = [f.name for f in TRADE_SCHEMA.fields if f.name != "t_produce"]
+
+
+def with_event_time(trades: DataFrame) -> DataFrame:
+    """Add (or replace) event_time = timestamp_micros(time_us). Shared by the streaming
+    path (parse_trades) and the batch path, so both derive event time identically."""
+    return trades.withColumn("event_time", F.timestamp_micros("time_us"))
+
+
 def parse_trades(raw: DataFrame) -> DataFrame:
     """From raw Kafka records, return one row per valid trade with typed columns
     and an event_time column (timestamp). Malformed messages are dropped."""
-    return (
+    return with_event_time(
         raw.select
         (F.from_json(F.col("value").cast("string"), TRADE_SCHEMA).alias("t"))
         .select("t.*")
-        .where(F.col("time_us").isNotNull())
-        .withColumn("event_time", F.timestamp_micros("time_us")))
+        .where(F.col("time_us").isNotNull()))
+
+
+def trades_from_parquet(stored: DataFrame) -> DataFrame:
+    """From the stored Parquet trades (with symbol and date partition columns), keep the
+    trade columns of TRADE_SCHEMA (no t_produce) and re-derive event_time from time_us
+    exactly like the streaming path (the stored event_time column is not used)."""
+    return with_event_time(
+        stored.select(*[F.col(f.name).cast(f.dataType) for f in TRADE_SCHEMA.fields
+                        if f.name in TRADE_COLUMNS]))
+
 
 # Output columns of ohlcv_bars, in table order (shared by the streaming sink and the batch jobs).
 BAR_COLUMNS: list[str] = [

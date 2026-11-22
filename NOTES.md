@@ -69,6 +69,10 @@ under "Decisions and findings".
 - 2026-11-23: Tunables of the streaming job in config/pipeline.toml (read with tomllib by streaming/pipeline_config.py): Kafka bootstrap, topic, starting offsets, max_offsets_per_trigger, trigger, watermark, window labels, checkpoint root, DSN. Precedence: built-in defaults < file (or --config path) < PG_DSN < command line. Unknown keys in the file are an error (catches typos); a test keeps the committed file equal to the built-in defaults. .env.example documents PG_DSN. The producer keeps its own command-line options (its settings are per-run experiment parameters).
 - 2026-11-23: Restart test (streaming/restart_test.sh, BTCUSDT + ETHUSDT 2026-11-01, defaults): the topic is filled once; run A uninterrupted; run B killed with SIGKILL after 5 committed bars_1m batches (bars_1s had 4: its batch 4 was in progress), then restarted. Run B resumed at batch 5 (bars_1m) and re-executed batch 4 (bars_1s) from the offset log; input rows 249,995 + 400,661 and 199,996 + 450,660 = 650,656 for each query. Result identical to run A: bars_1m 2,872 bars / 649,819 trades, bars_1s 127,624 bars / 649,891 trades, same md5 of (symbol, window_start, OHLC, counts), 0 duplicates. PASSED.
 - 2026-11-23: The restart reference run is a backlog run with the default cap, so it includes the deterministic ETHUSDT watermark loss: the batch plan (offsets per batch) is written to the offset log before processing and replayed identically after a restart, so the loss is reproduced exactly and does not break the comparison.
+- 2026-11-23: Spark batch job batch/bars_batch.py: reads data/parquet/aggTrades with basePath (symbol and date as partition columns), filters symbols and dates, then features.trades_from_parquet keeps the trade columns and re-derives event_time = timestamp_micros(time_us) with the same function as parse_trades (features.with_event_time; the stored event_time column is ignored), and calls the same ohlcv_bars, without a watermark. Run with the venv Python (no Kafka package needed); features.py is found through the streaming folder and also shipped with addPyFile.
+- 2026-11-23: Batch output: data/derived/bars_batch/window=<1s|1m>/symbol=<S>/*.parquet, overwrite with dynamic partition overwrite (rewriting one symbol keeps the others; a symbol's partition holds the last requested date range). Timestamps written as INT64 microseconds (spark.sql.parquet.outputTimestampType = TIMESTAMP_MICROS) instead of Spark's default INT96, so DuckDB and pyarrow read them without conversion. max_t_produce is kept (always null) so the schema equals the streaming tables. Shuffle partitions left at the Spark default (200) with adaptive query execution coalescing them; driver memory 2 GB (--driver-memory). Each window size re-reads the Parquet (no cache), like separate queries.
+- 2026-11-23: Batch timings: total wall time from script start (includes Python imports and JVM start-up), start-up up to the SparkSession being ready, compute = first read to end of the last write. Printed and emitted as one "TIMINGS {json}" line (and --timings-json) for E4.
+- 2026-11-23: Batch run, BTCUSDT + ETHUSDT 2026-11-01, both windows, local[8]: 127,873 one-second bars (= 77,478 + 50,395 non-empty seconds in the Parquet) and 2,880 one-minute bars (1,440 per symbol, including 23:59, which streaming never emits); total 6.20 s, start-up 1.19 s, compute 5.01 s (a first run with local[*] gave 6.30 / 1.23 / 5.07 s). BTCUSDT minutes 03:17, 12:00, 21:45 identical to the DuckDB reference (OHLC, counts, VWAP, buy/sell volume, OFI).
 ## Sessions
 
 ### 2026-11-14 — T12 (Louis)
@@ -91,6 +95,11 @@ Next: T16 (config file, restart test).
 Done: config/pipeline.toml with tomllib loader and command-line overrides, .env.example, 7 config tests (25 in total); streaming/restart_test.sh (SIGKILL mid-replay, restart, compare with an uninterrupted run): passed.
 Blocked: nothing.
 Next: T17 (Spark batch job on Parquet).
+
+### 2026-11-23 — T17
+Done: batch/bars_batch.py (same feature function as streaming, no watermark, Parquet output per window and symbol, timings with and without start-up); shared event-time derivation in features.py; 2 tests (Parquet filter and re-derived event time; batch bars equal streaming bars on the same trades, 1 s and 1 min). 27 tests pass.
+Blocked: nothing.
+Next: T18 (DuckDB baseline).
 
 ## Quick start (in progress)
 
