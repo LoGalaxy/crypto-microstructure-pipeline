@@ -73,6 +73,9 @@ under "Decisions and findings".
 - 2026-11-23: Batch output: data/derived/bars_batch/window=<1s|1m>/symbol=<S>/*.parquet, overwrite with dynamic partition overwrite (rewriting one symbol keeps the others; a symbol's partition holds the last requested date range). Timestamps written as INT64 microseconds (spark.sql.parquet.outputTimestampType = TIMESTAMP_MICROS) instead of Spark's default INT96, so DuckDB and pyarrow read them without conversion. max_t_produce is kept (always null) so the schema equals the streaming tables. Shuffle partitions left at the Spark default (200) with adaptive query execution coalescing them; driver memory 2 GB (--driver-memory). Each window size re-reads the Parquet (no cache), like separate queries.
 - 2026-11-23: Batch timings: total wall time from script start (includes Python imports and JVM start-up), start-up up to the SparkSession being ready, compute = first read to end of the last write. Printed and emitted as one "TIMINGS {json}" line (and --timings-json) for E4.
 - 2026-11-23: Batch run, BTCUSDT + ETHUSDT 2026-11-01, both windows, local[8]: 127,873 one-second bars (= 77,478 + 50,395 non-empty seconds in the Parquet) and 2,880 one-minute bars (1,440 per symbol, including 23:59, which streaming never emits); total 6.20 s, start-up 1.19 s, compute 5.01 s (a first run with local[*] gave 6.30 / 1.23 / 5.07 s). BTCUSDT minutes 03:17, 12:00, 21:45 identical to the DuckDB reference (OHLC, counts, VWAP, buy/sell volume, OFI).
+- 2026-11-23: DuckDB baseline batch/bars_duckdb.py: the same features in one SQL query per window size over read_parquet(..., hive_partitioning = true), written with COPY ... PARTITION_BY (symbol) to data/derived/bars_duckdb/window=<1s|1m>/symbol=<S>/; the requested symbols' folders are deleted first (same overwrite behaviour as the Spark job). Output schema identical to the Spark files (checked with pyarrow: same column names, order and types; symbol only in the folder name).
+- 2026-11-23: DuckDB window start by integer division of time_us (window_us = time_us // width * width, aligned on the epoch like Spark's window()), converted with make_timestamp, so no time-zone dependent bucketing is involved; TimeZone set to UTC anyway. open/close = arg_min / arg_max over the struct {t: time_us, id: agg_trade_id}: DuckDB compares structs field by field (verified by a test with a same-microsecond tie). n_trades cast to BIGINT (DuckDB's sum of BIGINT is HUGEINT). Buy/sell volume use CASE ... ELSE 0.0, like Spark's otherwise(0.0).
+- 2026-11-23: DuckDB run, BTCUSDT + ETHUSDT 2026-11-01, both windows, 8 threads: 127,873 one-second and 2,880 one-minute bars (same counts as Spark); total 0.26 s, start-up 0.11 s, compute 0.15 s (Spark local[8]: 6.20 s total, 5.01 s compute). One day is far below the size where Spark could pay off; E4 measures larger volumes.
 ## Sessions
 
 ### 2026-11-14 — T12 (Louis)
@@ -100,6 +103,11 @@ Next: T17 (Spark batch job on Parquet).
 Done: batch/bars_batch.py (same feature function as streaming, no watermark, Parquet output per window and symbol, timings with and without start-up); shared event-time derivation in features.py; 2 tests (Parquet filter and re-derived event time; batch bars equal streaming bars on the same trades, 1 s and 1 min). 27 tests pass.
 Blocked: nothing.
 Next: T18 (DuckDB baseline).
+
+### 2026-11-23 — T18
+Done: batch/bars_duckdb.py (same features, schema and layout as the Spark batch, --threads, same timings); 4 tests (struct ordering, same-microsecond tie, equality with Spark bars at 1 s and 1 min, output layout and overwrite); Parquet test helpers moved to conftest. 31 tests pass.
+Blocked: nothing.
+Next: T19 (consistency test streaming vs Spark batch vs DuckDB).
 
 ## Quick start (in progress)
 
