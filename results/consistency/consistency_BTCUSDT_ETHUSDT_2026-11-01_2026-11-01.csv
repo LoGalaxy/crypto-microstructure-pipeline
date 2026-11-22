@@ -1,0 +1,9 @@
+pair,window,symbol,reference_windows,test_windows,matched,differing,missing_expected,missing_unexpected,extra,max_rel_diff
+streaming_vs_spark_batch,1s,BTCUSDT,77478,77469,77469,0,9,0,0,0.0
+streaming_vs_spark_batch,1s,ETHUSDT,50395,50388,50388,0,7,0,0,0.0
+duckdb_vs_spark_batch,1s,BTCUSDT,77478,77478,77478,0,0,0,0,0.0
+duckdb_vs_spark_batch,1s,ETHUSDT,50395,50395,50395,0,0,0,0,2.0086522613351418e-16
+streaming_vs_spark_batch,1m,BTCUSDT,1440,1439,1439,0,1,0,0,4.702574705619317e-16
+streaming_vs_spark_batch,1m,ETHUSDT,1440,1439,1439,0,1,0,0,2.165882725525855e-16
+duckdb_vs_spark_batch,1m,BTCUSDT,1440,1440,1440,0,0,0,0,0.0
+duckdb_vs_spark_batch,1m,ETHUSDT,1440,1440,1440,0,0,0,0,0.0

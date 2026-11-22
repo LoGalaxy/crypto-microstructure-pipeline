@@ -76,6 +76,10 @@ under "Decisions and findings".
 - 2026-11-23: DuckDB baseline batch/bars_duckdb.py: the same features in one SQL query per window size over read_parquet(..., hive_partitioning = true), written with COPY ... PARTITION_BY (symbol) to data/derived/bars_duckdb/window=<1s|1m>/symbol=<S>/; the requested symbols' folders are deleted first (same overwrite behaviour as the Spark job). Output schema identical to the Spark files (checked with pyarrow: same column names, order and types; symbol only in the folder name).
 - 2026-11-23: DuckDB window start by integer division of time_us (window_us = time_us // width * width, aligned on the epoch like Spark's window()), converted with make_timestamp, so no time-zone dependent bucketing is involved; TimeZone set to UTC anyway. open/close = arg_min / arg_max over the struct {t: time_us, id: agg_trade_id}: DuckDB compares structs field by field (verified by a test with a same-microsecond tie). n_trades cast to BIGINT (DuckDB's sum of BIGINT is HUGEINT). Buy/sell volume use CASE ... ELSE 0.0, like Spark's otherwise(0.0).
 - 2026-11-23: DuckDB run, BTCUSDT + ETHUSDT 2026-11-01, both windows, 8 threads: 127,873 one-second and 2,880 one-minute bars (same counts as Spark); total 0.26 s, start-up 0.11 s, compute 0.15 s (Spark local[8]: 6.20 s total, 5.01 s compute). One day is far below the size where Spark could pay off; E4 measures larger volumes.
+- 2026-11-23: Consistency test batch/consistency.py: keyed by (symbol, window_start), for 1 s and 1 min, two pairs: streaming (TimescaleDB) vs Spark batch (same feature code: isolates the streaming semantics) and DuckDB vs Spark batch (independent engine and SQL). Exact equality for window_end, OHLC, n_agg_trades, n_trades; relative tolerance 1e-9 for volume, quote_volume, vwap, buy/sell volume. signed_volume and ofi can be ~0 by cancellation (buy ~ sell), where a relative tolerance is meaningless, so their tolerance is relative to the bar scale: |diff| <= 1e-9 * volume for signed_volume, |diff| <= 1e-9 for ofi.
+- 2026-11-23: Expected missing streaming windows are computed, not hard-coded: final watermark = floor(last trade time over the replayed symbols, ms) - watermark delay (Spark keeps watermarks in ms); windows with window_end > final watermark are never emitted in append mode. Any other missing window, any extra and any differing window is unexpected (exit 1). Summary CSV per pair, window and symbol in results/consistency/, plus an examples CSV when something is unexpected.
+- 2026-11-23: Consistency, live run (job started before the producer, --max-offsets 1000000, 10 s watermark, 4 micro-batches per query, 0 rows dropped): 0 unexpected differences for BTCUSDT and ETHUSDT 2026-11-01 (results/consistency/consistency_BTCUSDT_ETHUSDT_2026-11-01_2026-11-01.csv). Streaming vs Spark batch: 1 s 77,469 / 50,388 windows matched, 1 min 1,439 / 1,439 matched; the only missing windows are after the final watermark (23:59:49.521): 9 BTCUSDT and 7 ETHUSDT seconds and the 23:59 minute of each symbol. DuckDB vs Spark batch: all 77,478 + 50,395 seconds and 2 x 1,440 minutes matched. Largest relative difference on the float columns 4.7e-16 (summation order).
+- 2026-11-23: Consistency on the backlog run with the default cap (restart test run B, so identical to an uninterrupted backlog run): exit 1 with 240 unexpected windows, all ETHUSDT: 233 missing seconds from 11:25:18 and, at 1 min, 6 missing minutes (11:26-11:31) and 11:25 differing (partial). BTCUSDT and DuckDB vs Spark unaffected. Kept as report material: results/consistency/consistency_backlog_default_cap_2026-11-01.csv and its _examples.csv.
 ## Sessions
 
 ### 2026-11-14 — T12 (Louis)
@@ -108,6 +112,11 @@ Next: T18 (DuckDB baseline).
 Done: batch/bars_duckdb.py (same features, schema and layout as the Spark batch, --threads, same timings); 4 tests (struct ordering, same-microsecond tie, equality with Spark bars at 1 s and 1 min, output layout and overwrite); Parquet test helpers moved to conftest. 31 tests pass.
 Blocked: nothing.
 Next: T19 (consistency test streaming vs Spark batch vs DuckDB).
+
+### 2026-11-23 — T19
+Done: batch/consistency.py (streaming vs Spark batch, DuckDB vs Spark batch, both window sizes, computed expected missing windows, summary and examples CSVs, non-zero exit); 6 unit tests (37 in total). Live run: 0 unexpected differences; backlog run with the default cap: the ETHUSDT loss is detected.
+Blocked: nothing.
+Next: T20 (larger dataset).
 
 ## Quick start (in progress)
 
