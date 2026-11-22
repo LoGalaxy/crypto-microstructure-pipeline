@@ -1,41 +1,9 @@
 """Tests for the Spark batch path: Parquet trades -> the same bars as the streaming path."""
-from datetime import date, datetime, timezone
-
-import pyarrow as pa
-import pyarrow.parquet as pq
+from datetime import date
 
 from bars_batch import read_trades
-from conftest import SECOND_US, T0_US, collect_bars, make_message, raw_df
+from conftest import DAY_US, SECOND_US, T0_US, collect_bars, make_message, raw_df, trade, write_day
 from features import ohlcv_bars, parse_trades
-
-DAY_US = 86_400 * SECOND_US
-
-
-def write_day(root, symbol: str, day: str, trades: list[dict]) -> None:
-    """Write trades as the ingest step does: symbol=<S>/date=<D>/part-0.parquet.
-    event_time is stored deliberately wrong (1 hour off) to prove it is re-derived."""
-    folder = root / f"symbol={symbol}" / f"date={day}"
-    folder.mkdir(parents=True)
-    table = pa.table({
-        "agg_trade_id": pa.array([t["agg_trade_id"] for t in trades], pa.int64()),
-        "price": pa.array([t["price"] for t in trades], pa.float64()),
-        "quantity": pa.array([t["quantity"] for t in trades], pa.float64()),
-        "first_trade_id": pa.array([t["first_trade_id"] for t in trades], pa.int64()),
-        "last_trade_id": pa.array([t["last_trade_id"] for t in trades], pa.int64()),
-        "time_us": pa.array([t["time_us"] for t in trades], pa.int64()),
-        "is_buyer_maker": pa.array([t["is_buyer_maker"] for t in trades], pa.bool_()),
-        "event_time": pa.array([datetime.fromtimestamp(t["time_us"] / 1e6 + 3600, tz=timezone.utc)
-                                for t in trades], pa.timestamp("us", tz="UTC")),
-    })
-    pq.write_table(table, folder / "part-0.parquet")
-
-
-def trade(price, time_us, agg_id, quantity=1.0, is_buyer_maker=False, n_trades=1) -> dict:
-    """One stored trade row (same fields as the producer message, without symbol)."""
-    first = agg_id * 1000
-    return {"agg_trade_id": agg_id, "price": price, "quantity": quantity,
-            "first_trade_id": first, "last_trade_id": first + n_trades - 1,
-            "time_us": time_us, "is_buyer_maker": is_buyer_maker}
 
 
 def test_read_trades_filters_and_rederives_event_time(spark, tmp_path):
