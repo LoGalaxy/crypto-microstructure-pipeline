@@ -28,10 +28,29 @@ def parse_trades(raw: DataFrame) -> DataFrame:
         .where(F.col("time_us").isNotNull())
         .withColumn("event_time", F.timestamp_micros("time_us")))
 
+# Output columns of ohlcv_bars, in table order (shared by the streaming sink and the batch jobs).
+BAR_COLUMNS: list[str] = [
+    "window_start", "window_end", "symbol",
+    "open", "high", "low", "close", "volume", "n_agg_trades", "n_trades",
+    "quote_volume", "vwap", "buy_volume", "sell_volume", "signed_volume", "ofi",
+    "max_t_produce",
+]
+
+
 def ohlcv_bars(trades: DataFrame, window: str) -> DataFrame:
-    """Aggregate trades into tumbling-window bars per symbol:
-    window_start, window_end, symbol, open, high, low, close, volume, n_agg_trades, n_trades."""
+    """Aggregate trades into tumbling-window bars per symbol.
+
+    Columns (BAR_COLUMNS): window_start, window_end, symbol, open, high, low, close,
+    volume, n_agg_trades, n_trades, quote_volume = sum(price * quantity),
+    vwap = quote_volume / volume, buy_volume / sell_volume (aggressive buys / sells),
+    signed_volume = buy_volume - sell_volume, ofi = signed_volume / volume (in [-1, 1]),
+    max_t_produce = latest producer timestamp in the window (null without t_produce,
+    as in batch input). No watermark here: the streaming job applies it."""
     order_key = F.struct("time_us", "agg_trade_id")
+    # is_buyer_maker true: the seller was the aggressor (aggressive sell)
+    is_sell = F.col("is_buyer_maker")
+    t_produce = (F.col("t_produce") if "t_produce" in trades.columns
+                 else F.lit(None).cast(LongType()))
     return (trades.groupBy(F.window("event_time", window), "symbol")
      .agg(
          F.min_by("price", order_key).alias("open"),
@@ -40,13 +59,20 @@ def ohlcv_bars(trades: DataFrame, window: str) -> DataFrame:
          F.max_by("price", order_key).alias("close"),
          F.sum("quantity").alias("volume"),
          F.count(F.lit(1)).alias("n_agg_trades"),
-         F.sum(F.col("last_trade_id") - F.col("first_trade_id") + 1).alias("n_trades")
+         F.sum(F.col("last_trade_id") - F.col("first_trade_id") + 1).alias("n_trades"),
+         F.sum(F.col("price") * F.col("quantity")).alias("quote_volume"),
+         F.sum(F.when(~is_sell, F.col("quantity")).otherwise(0.0)).alias("buy_volume"),
+         F.sum(F.when(is_sell, F.col("quantity")).otherwise(0.0)).alias("sell_volume"),
+         F.max(t_produce).alias("max_t_produce"),
      )
+     .withColumn("vwap", F.col("quote_volume") / F.col("volume"))
+     .withColumn("signed_volume", F.col("buy_volume") - F.col("sell_volume"))
+     .withColumn("ofi", F.col("signed_volume") / F.col("volume"))
      .select(
          F.col("window.start").alias("window_start"),
          F.col("window.end").alias("window_end"),
-           "symbol", "open", "high", "low", "close", "volume", "n_agg_trades", "n_trades"
-         )
+         *BAR_COLUMNS[2:],
+     )
     )
 
 def add_signed_quantity(trades: DataFrame) -> DataFrame:

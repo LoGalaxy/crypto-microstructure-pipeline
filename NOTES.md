@@ -49,6 +49,15 @@ under "Decisions and findings".
 - 2026-11-14: Producer ceiling (max speed, MacBook, local Kafka): BTCUSDT + ETHUSDT full day, 650,656 msgs in 2.1 s -> ~308k msg/s, effective speed-up ~40,900x. Upper bound of the load generator for E1.
 - 2026-11-14: Partitioning with key = symbol: ETHUSDT -> partition 0, BTCUSDT -> partition 3; partitions 1 and 2 unused. With few keys, partition usage depends on the key hash; E2 needs enough symbols to use all partitions.
 - 2026-11-14: Pitfall: topic not reset between tests -> the 10-minute x10 test messages stayed in the topic and would be counted twice by Spark. Always reset topic + checkpoint + table before an end-to-end run.
+- 2026-11-23: Repository moved out of the iCloud-synced Desktop to a local folder: "Optimize Mac Storage" evicted .venv files and made every import hang (it would also have distorted the benchmarks). The venv was recreated with uv and the same package versions.
+- 2026-11-23: Baseline end-to-end on a pre-filled topic (BTCUSDT + ETHUSDT 2026-11-01, 650,656 msgs, job started after the replay, defaults 50,000 offsets / 5 s trigger / 10 s watermark): BTCUSDT 1,439 bars, 0 duplicates, counts equal DuckDB. ETHUSDT only 1,433 bars: besides 23:59 (expected), 11:26-11:31 were missing and 11:25 was partial, 605 trades dropped.
+- 2026-11-23: Cause of the ETHUSDT loss (checked by mapping the offsets in the checkpoint to Parquet event times): maxOffsetsPerTrigger splits each micro-batch by message count across partitions, not by event time. On a backlog, BTCUSDT (partition 3) ran up to ~1.5 h of event time ahead of ETHUSDT (partition 0) within a batch. The watermark is global (max event time over all symbols - 10 s), so after batch 6 it stood at BTCUSDT 11:32:39 - 10 s and the lagging ETHUSDT rows of batch 7 (from 11:25:17) were dropped as late. Only batch 7 was affected.
+- 2026-11-23: Decision: keep the design (global watermark, rate cap) and treat the backlog case as a measured finding for the report and E3. Every run records numRowsDroppedByWatermark (T15 progress log). Correctness runs (T13 check, T19) start the job before the producer with the cap lifted (--max-offsets 1000000), so micro-batches cut all partitions at about the same event time.
+- 2026-11-23: T13 features in ohlcv_bars (still one function shared by streaming and batch): quote_volume = sum(price * quantity), vwap = quote_volume / volume, buy_volume / sell_volume (aggressor side from is_buyer_maker), signed_volume = buy - sell, ofi = signed_volume / volume, max_t_produce = max(t_produce) (null in batch input, which has no t_produce). Column order in features.BAR_COLUMNS.
+- 2026-11-23: One Spark application, one streaming query per window size (bars_1s, bars_1m), each with its own Kafka source, checkpoint (checkpoints/bars_1s, checkpoints/bars_1m) and table; spark.streams.awaitAnyTermination(). Each query reads the topic independently (two Kafka consumers): simple and isolated, at the cost of reading and parsing every message twice. Upsert SQL built from the column list and table name.
+- 2026-11-23: bars_1s is a hypertable with 1-hour chunks (up to 86,400 rows per symbol and day); the new columns on bars_1m are nullable (rows written before migration 002 have none).
+- 2026-11-23: End-to-end T13 (live run, cap lifted, 10 s watermark): bars_1m 1,439 bars per symbol (00:00-23:58) for both BTCUSDT and ETHUSDT, so no ETHUSDT loss in this mode; bars_1s 77,469 BTCUSDT and 50,388 ETHUSDT bars (00:00:00-23:59:48), against 77,478 and 50,395 non-empty seconds in the Parquet: the last 9 / 7 seconds are withheld by the watermark (last event 23:59:59.52, watermark 23:59:49.52). 0 duplicates in both tables.
+- 2026-11-23: BTCUSDT 1-minute bars 03:17, 12:00 and 21:45: open, high, low, close, counts, VWAP (6 decimals), buy/sell volume (8 decimals) and OFI (6 decimals) identical to the DuckDB recomputation (streaming/check_bars.sh, now also computing these features and accepting a window size).
 ## Sessions
 
 ### 2026-11-14 — T12 (Louis)
@@ -56,6 +65,11 @@ Done: replay producer v2 (speed factor, multi-symbol, t_produce, --minutes); ETH
 Blocked: infinite wait loop (remaining time not recomputed); 'max' mode returned the clock value as lateness; CLI option name mismatch (--symbol vs --symbols). All fixed.
 Next: T13 (all window features: VWAP, signed volume, OFI, 1 s and 1 min windows).
 Time spent: 3h.
+
+### 2026-11-23 — T13
+Done: VWAP, buy/sell volume, signed volume, OFI and max_t_produce in the shared bar function; 1-second and 1-minute queries in one streaming application (tables bars_1s, bars_1m); migration 002; reset_bars.sh, check_db.sh and check_bars.sh cover both tables and the new features; 8 new unit tests (17 in total). Investigated the ETHUSDT watermark loss of the baseline run.
+Blocked: nothing.
+Next: T15 (latency instrumentation, progress log).
 
 ## Quick start (in progress)
 
