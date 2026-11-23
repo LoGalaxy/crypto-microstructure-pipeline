@@ -91,6 +91,10 @@ under "Decisions and findings".
 - 2026-11-23: Cloud (T22): Louis has VMs; nothing is created from here. infra/cloud/README.md gives the machine size (16 vCPU = 8 physical cores, 32 GB, 50 GB SSD, Ubuntu 22.04/24.04), the budget alert, the stop/delete commands; infra/cloud/bootstrap.sh installs Docker, Java 17, uv, Python 3.11, clones over SSH with agent forwarding, creates the venv, starts the stack, applies the schema and runs the tests. Data is copied from the laptop with rsync (identical Parquet bytes) rather than downloaded again.
 - 2026-11-23: Compose ports bound to 127.0.0.1 (Kafka 9092, TimescaleDB 5432, Grafana 3000). On Linux, Docker-published ports bypass ufw, and the stack uses default passwords; Grafana on the VM is reached with an SSH tunnel. Takes effect on the laptop at the next `docker compose up -d` (containers recreated, topic to be re-created).
 - 2026-11-23: ingest/inspect_csv.sh skipped the first trade (it assumed a header, Binance files have none) and used BSD `date -r`; it now counts rows whose first column is numeric and falls back from GNU `date -d` to BSD `date -r`. NOTES values of 2026-11-10 were computed directly on all 408,526 rows.
+- 2026-11-23: Benchmark harness (T23) definitions. End of a repetition: every query's last end offsets equal the Kafka end offsets read after the producer exits, and no batch with input has finished for --idle-s (default 15 s), so the watermark-only batches have emitted their bars. Processing rate per query = input rows of the non-empty batches / (end of the last non-empty batch - start of the first one), batch start = trigger timestamp, end = start + triggerExecution. --warmup-s (default 0) removes the batches that start less than warmup_s after the first input, from the rate and from the latency (bars of batches >= the first measured batch id). Latency = bar_latency (written_at - max t_produce of the bar).
+- 2026-11-23: bars_job gets --cores (local[N], default local[*]) and --shuffle-partitions (default 4, unchanged). With 4 shuffle partitions the stateful stage runs at most 4 tasks whatever the core count, so E2 must set --shuffle-partitions with the cores (to be decided at T26 and stated in the results). The harness passes every setting explicitly and records it in each row; checkpoints under checkpoints/bench, reset at each repetition.
+- 2026-11-23: Graceful job stop: SIGINT to a PySpark driver runs PySpark's own handler, which calls the JVM while the main thread is blocked in awaitAnyTermination: 'reentrant call' and Py4JError tracebacks, queries not stopped cleanly. bars_job now turns SIGINT/SIGTERM into a flag and polls awaitAnyTermination(1 s); the harness sends SIGTERM to the Python driver only (SIGKILL of the process group after 60 s). Job logs of the harness runs end without any traceback.
+- 2026-11-23: Harness checked on 4 smoke repetitions (logs/bench_smoke, not results): BTCUSDT 60 min and BTCUSDT + ETHUSDT 120 min of 2026-11-01 at max speed, default config; all status ok, 48,458 messages sent = input rows of each query, 11,238 one-second and 238 one-minute bars every time, wall time 14-17 s per repetition after the job start.
 
 ## Sessions
 
@@ -139,6 +143,11 @@ Next: T23 (benchmark harness), T24 (resource and lag collection); T22 (cloud) ne
 Done: infra/cloud/README.md (machine, firewall, budget alert, setup, data copy, tunnel, stop/delete) and infra/cloud/bootstrap.sh (idempotent Ubuntu setup); Compose ports on loopback; inspect_csv.sh fixed (first row, Linux date); tests on every shell script, the Compose ports and inspect_csv (56 tests pass). NOTES placeholders of 10 and 12 Nov filled from fresh runs; E4 subsets and the busy E1 day (2026-08-21) defined; last raw files deleted.
 Blocked: running bootstrap.sh on a VM is for Louis (not run from here, so not yet tested on Linux).
 Next: T23 (benchmark harness), T24 (resource and lag collection).
+
+### 2026-11-23 — T23
+Done: bench/run.py (one configuration N times: clean state, job with progress log, producer, end detection, graceful stop, metrics, one CSV row per repetition, raw files in results/raw/<experiment>/<run_id>/), bench/metrics.py (pure functions), bench/offsets.py (Kafka end offsets); replay.py --summary-json; bars_job --cores, --shuffle-partitions and a clean SIGTERM stop; 11 tests (67 in total).
+Blocked: nothing.
+Next: T24 (CPU, memory and consumer lag sampling in the harness).
 
 ## Quick start (in progress)
 
