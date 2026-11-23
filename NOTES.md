@@ -85,6 +85,10 @@ under "Decisions and findings".
 - 2026-11-23: Dataset (all validated: contiguous agg_trade_id, non-decreasing time, rows inside the UTC day; 0 errors and 0 trade-id gap warnings): BTCUSDT 93 days 2026-08-01 to 2026-11-01, 76,788,293 aggTrades (per day 185,782 to 2,519,856), 884 MB Parquet; ETHUSDT 93 days, 61,844,505 aggTrades (per day 105,300 to 2,124,286), 702 MB Parquet. For Aug-Oct only (92 days, from the manifest): BTCUSDT 76,379,767 rows, ZIP 1,131 MB, CSV 6,608 MB, Parquet 921 MB; ETHUSDT 61,602,375 rows, ZIP 931 MB, CSV 5,268 MB, Parquet 733 MB. Build time 7.0 + 6.6 min.
 - 2026-11-23: Eight symbols on 2026-11-01 (E2): BTCUSDT 408,526, BNBUSDT 248,388, ETHUSDT 242,130, SOLUSDT 81,343, LINKUSDT 66,587, XRPUSDT 59,621, DOGEUSDT 36,739, ADAUSDT 12,159 aggTrades (1,155,493 in total). The load is very uneven across symbols (BTCUSDT 35%, ADAUSDT 1%): with key = symbol, partition and task load follow this skew, to be taken into account in E2.
 - 2026-11-23: 2026-11-01 (a Sunday) is a quiet day: BTCUSDT had 408,526 aggTrades against up to 2.5 M on other days of the period, so the one-day E1 workload is at the low end of the daily range.
+- 2026-11-23: E4 volume subsets (BTCUSDT + ETHUSDT, each ending on 2026-11-01, confirmed by Louis): 1 day = 2026-11-01; 1 week = 2026-10-26 to 2026-11-01 (7 days); 1 month = 2026-10-02 to 2026-11-01 (31 days); 3 months = 2026-08-01 to 2026-11-01 (93 days, the whole dataset).
+- 2026-11-23: E1 gets a second, busy workload (confirmed by Louis): 2026-11-01 is a quiet Sunday (650,656 BTCUSDT + ETHUSDT trades). The busiest day in the dataset is 2026-08-21 (Friday): 2,497,086 BTCUSDT + 2,124,286 ETHUSDT = 4,621,372 trades, about 7.1x 2026-11-01 (median day over 2026-08-01 to 2026-10-31: 1.42 M). Counts from data/manifest_aggTrades.csv.
+- 2026-11-23: Raw CSV and ZIP of BTCUSDT and ETHUSDT 2026-11-01 deleted (approved by Louis, 63 MB); data/raw is now empty and every day exists only as validated Parquet (re-download with ingest/build_dataset.py).
+
 ## Sessions
 
 ### 2026-11-14 — T12 (Louis)
