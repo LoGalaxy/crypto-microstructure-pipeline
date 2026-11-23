@@ -5,6 +5,7 @@ pandas
 duckdb
 polars
 psycopg2-binary
+psutil
 requests
 matplotlib
 scipy

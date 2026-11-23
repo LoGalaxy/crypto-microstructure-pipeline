@@ -12,7 +12,10 @@ One repetition:
   5. the job is stopped (SIGINT, then SIGKILL after 60 s) and the metrics are collected:
      producer summary, input rows, processing rate (warm-up excluded), latency
      percentiles from bar_latency, rows dropped by the watermark, bars, configuration,
-     run id, git commit and machine.
+     run id, git commit and machine;
+  6. during the run a sampler (bench/sampler.py) records every second the CPU and memory
+     of the job and the producer, of the kafka and timescaledb containers, and the
+     consumer lag of each query (resources.csv); means and peaks go into the row.
 
 Raw files go to results/raw/<experiment>/<run_id>/ (git-ignored).
 Usage: python bench/run.py --experiment e1_x100 --symbols BTCUSDT ETHUSDT \
@@ -39,6 +42,7 @@ from pipeline_config import load_config  # noqa: E402
 
 from metrics import append_csv, is_done, query_stats, read_progress  # noqa: E402
 from offsets import KafkaEndOffsets  # noqa: E402
+from sampler import Sampler, summarize  # noqa: E402
 
 WINDOW_LABELS = ("1s", "1m")
 EXPERIMENT_PATTERN = re.compile(r"[a-z0-9][a-z0-9_]*")
@@ -87,6 +91,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="end of run: all offsets processed and no input for this long")
     parser.add_argument("--timeout-s", type=float, default=1800.0,
                         help="per repetition, from the producer start")
+    parser.add_argument("--sample-interval-s", type=float, default=1.0,
+                        help="resource and lag sampling period")
     parser.add_argument("--results-dir", type=Path, default=ROOT / "results")
     parser.add_argument("--raw-dir", type=Path, default=ROOT / "results" / "raw")
     parser.add_argument("--checkpoint-root", default=str(ROOT / "checkpoints" / "bench"))
@@ -137,7 +143,8 @@ def config_values(args: argparse.Namespace) -> dict:
             "shuffle_partitions": args.shuffle_partitions, "trigger": args.trigger,
             "watermark": args.watermark, "max_offsets": args.max_offsets,
             "windows": " ".join(args.windows), "warmup_s": args.warmup_s,
-            "idle_s": args.idle_s, "timeout_s": args.timeout_s, "notes": args.notes}
+            "idle_s": args.idle_s, "timeout_s": args.timeout_s,
+            "sample_interval_s": args.sample_interval_s, "notes": args.notes}
 
 
 def _run_text(command: list[str]) -> str:
@@ -265,17 +272,23 @@ def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets)
         job = subprocess.Popen(job_command(args, progress_log), cwd=ROOT, env=env,
                                stdout=job_out, stderr=subprocess.STDOUT,
                                start_new_session=True)
-    producer = None
+    producer = sampler = None
+    sampler_offsets = KafkaEndOffsets(args.bootstrap, args.topic)   # one consumer per thread
     wall_start = time.time()
     try:
         if not wait_started(job, progress_log, len(names)):
             row["status"] = "job_failed_to_start"
             return finish(row, run_dir)
+        sampler = Sampler(run_dir / "resources.csv", job.pid, progress_log,
+                          dict(zip(args.windows, names)), sampler_offsets,
+                          interval_s=args.sample_interval_s)
+        sampler.start()
         wall_start = time.time()
         with open(run_dir / "producer.log", "w") as producer_out:
             producer = subprocess.Popen(producer_command(args, run_dir / "producer.json"),
                                         cwd=ROOT, stdout=producer_out,
                                         stderr=subprocess.STDOUT)
+        sampler.set_producer_pid(producer.pid)
         kafka_end = None
         while True:
             time.sleep(1)
@@ -296,6 +309,8 @@ def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets)
                 break
         row["wall_s"] = round(time.time() - wall_start, 3)
     finally:
+        samples = sampler.stop() if sampler is not None else []
+        sampler_offsets.close()
         if producer is not None and producer.poll() is None:
             producer.kill()
         stop_job(job)
@@ -307,14 +322,21 @@ def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets)
                     "market_s", "effective_speedup", "max_lateness_ms"):
             row[f"producer_{key}"] = producer_summary.get(key)
     records = read_progress(progress_log)
+    last_input_end_us = None
     for label, name in zip(args.windows, names):
         stats = query_stats(records, name, args.warmup_s)
+        if stats["last_input_end_us"]:
+            last_input_end_us = max(last_input_end_us or 0, stats["last_input_end_us"])
         for key in ("batches", "nonempty_batches", "input_rows", "measured_rows",
                     "measured_s", "rate_rows_s", "mean_batch_ms", "max_batch_ms",
                     "dropped_by_watermark"):
             row[f"{label}_{key}"] = stats[key]
         for key, value in db_metrics(args.dsn, label, stats["first_measured_batch_id"]).items():
             row[f"{label}_{key}"] = value
+    # Resource means and peaks over the active part of the run: producer start to the end
+    # of the last batch with input (the idle wait at the end is left out).
+    row.update(summarize(samples, args.windows, since_us=int(wall_start * 1e6),
+                         until_us=last_input_end_us))
     return finish(row, run_dir)
 
 
@@ -325,7 +347,12 @@ def finish(row: dict, run_dir: Path) -> dict:
                       if k.endswith("_rate_rows_s") and v)
     lat = ", ".join(f"{k[:-len('_lat_p50_ms')]} p50 {v:,.0f} ms" for k, v in row.items()
                     if k.endswith("_lat_p50_ms") and v is not None)
-    print(f"   {row['status']}: wall {row.get('wall_s', '?')} s; {rates}; {lat}", flush=True)
+    cpu = row.get("job_cpu_mean_pct")
+    lags = ", ".join(f"{k[:-len('_max_lag')]} max lag {v:,}" for k, v in row.items()
+                     if k.endswith("_max_lag") and v is not None)
+    print(f"   {row['status']}: wall {row.get('wall_s', '?')} s; {rates}; {lat}; "
+          f"job CPU mean {cpu:.0f} %; {lags}" if cpu is not None else
+          f"   {row['status']}: wall {row.get('wall_s', '?')} s; {rates}; {lat}", flush=True)
     return row
 
 
