@@ -15,10 +15,10 @@ under "Decisions and findings".
 - 2026-11-09: TimescaleDB credentials pipeline/pipeline, database `market`, port 5432 (local only; move to .env before cloud).
 - 2026-11-10: Binance spot aggTrades format (checked on BTCUSDT 2026-11-01):
   - Columns: agg_trade_id, price, quantity, first_trade_id, f, timestamp, is_buyer_maker, is_best_match
-  - Header row: <yes / no>
-  - Timestamp unit: <microseconds / milliseconds> (<16 / 13> digits); first trade <...> UTC, last trade <...> UTC
-  - is_buyer_maker values: <true/false>; split <x>% true / <y>% false
-  - Size: <x> MB CSV, <n> rows; on average <z> individual trades per aggTrade
+  - Header row: no (the first line is already a trade)
+  - Timestamp unit: microseconds (16 digits); first trade 2026-11-01 00:00:00.447 UTC, last trade 2026-11-01 23:59:58.999 UTC
+  - is_buyer_maker values: True / False (capitalised); split 48.77% True (199,227) / 51.23% False (209,299)
+  - Size: 35.3 MB CSV (35,342,537 bytes), 408,526 rows; on average 2.81 individual trades per aggTrade (1,147,208 trades, max 435)
   - Development day: BTCUSDT 2026-11-01
 - 2026-11-10: BTCUSDT 2026-11-01: CSV 34 MB -> Parquet 5.5 MB (ratio ~6.2, zstd); 408,526 rows in both; 0 trade-id gaps; share of is_buyer_maker 0.4877 matches the CSV.
 - 2026-11-10: Tools display timestamps in the local time zone (UTC+8). Data is stored in UTC; force UTC in DuckDB (SET TimeZone) and Spark (spark.sql.session.timeZone).
@@ -34,11 +34,11 @@ under "Decisions and findings".
 - 2026-11-12: Sink = foreachBatch + psycopg2 upsert (INSERT ... ON CONFLICT DO UPDATE), not Spark JDBC: JDBC cannot upsert, and bars are small (< a few hundred rows per micro-batch). Checkpoint (at-least-once replay) + idempotent upsert = effectively exactly-once.
 - 2026-11-12: Pitfall: PySpark collect() converts timestamps to naive datetimes in the machine's local zone (UTC+8), not the Spark session zone. Timestamps are transferred as unix_micros and rebuilt as UTC-aware datetimes.
 - 2026-11-12: Checkpoint must be deleted together with the table after a topic reset or a query change (streaming/reset_bars.sh).
-- 2026-11-12: Full day BTCUSDT 2026-11-01: <n> bars (00:00-23:58 UTC), 0 duplicates; stop/restart test gives the same total.
+- 2026-11-12: Full day BTCUSDT 2026-11-01: 1,439 bars (00:00-23:58 UTC), 0 duplicates; stop/restart test gives the same total. (Values re-measured on 2026-11-23 with the current job and default config: restart_test.sh BTCUSDT, kill -9 after 4 committed batches, identical fingerprint, 0 duplicates.)
 - 2026-11-12: Kafka retention (24 h) silently deleted the replayed day: end offset stayed at 408,526 but the log start offset moved to the end, so "earliest" pointed past all data. Retention raised to 168 h; count_topic.sh now reports available messages (end - start).
 - 2026-11-12: Grafana fully provisioned from the repo (data source uid "timescaledb", dashboards from infra/grafana/dashboards). Grafana reaches the DB at timescaledb:5432 (container network), not localhost.
 - 2026-11-12: Dashboard "Market pipeline": candlestick OHLC, trades per minute, pipeline stats. Time zone UTC and absolute range 2026-11-01 saved with the dashboard (data is historical).
-- 2026-11-12: End-to-end demo: full day replayed and processed in ~<x> s; dashboard fills live (5 s refresh).
+- 2026-11-12: End-to-end demo: full day replayed and processed in ~48 s; dashboard fills live (5 s refresh). (Re-measured on 2026-11-23: BTCUSDT 2026-11-01 at max speed, job already running with the default config (50,000 offsets, 5 s trigger, 1 s + 1 min queries); replay 1.3 s, last bar written 48.1 s after the replay started, 9 non-empty batches per query.)
 - 2026-11-13: Unit tests (pytest, tests/test_features.py) on hand-written trades: types and µs time unit, malformed messages dropped, producer/Spark JSON contract, open/close by event time with shuffled rows, same-microsecond tie-break, window boundaries, counts and volume, symbol separation, signed quantity.
 - 2026-11-13: Mutation check: inverting the is_buyer_maker sign makes test_signed_quantity fail.
 - 2026-11-14: Producer v2: replay clock (due = wall_start + (event - first_event) / speed), waits with producer.poll (serves callbacks), only for gaps > 1 ms; measures max lateness to detect when the producer itself is the bottleneck.
