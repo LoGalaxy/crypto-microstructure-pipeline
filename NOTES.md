@@ -88,6 +88,9 @@ under "Decisions and findings".
 - 2026-11-23: E4 volume subsets (BTCUSDT + ETHUSDT, each ending on 2026-11-01, confirmed by Louis): 1 day = 2026-11-01; 1 week = 2026-10-26 to 2026-11-01 (7 days); 1 month = 2026-10-02 to 2026-11-01 (31 days); 3 months = 2026-08-01 to 2026-11-01 (93 days, the whole dataset).
 - 2026-11-23: E1 gets a second, busy workload (confirmed by Louis): 2026-11-01 is a quiet Sunday (650,656 BTCUSDT + ETHUSDT trades). The busiest day in the dataset is 2026-08-21 (Friday): 2,497,086 BTCUSDT + 2,124,286 ETHUSDT = 4,621,372 trades, about 7.1x 2026-11-01 (median day over 2026-08-01 to 2026-10-31: 1.42 M). Counts from data/manifest_aggTrades.csv.
 - 2026-11-23: Raw CSV and ZIP of BTCUSDT and ETHUSDT 2026-11-01 deleted (approved by Louis, 63 MB); data/raw is now empty and every day exists only as validated Parquet (re-download with ingest/build_dataset.py).
+- 2026-11-23: Cloud (T22): Louis has VMs; nothing is created from here. infra/cloud/README.md gives the machine size (16 vCPU = 8 physical cores, 32 GB, 50 GB SSD, Ubuntu 22.04/24.04), the budget alert, the stop/delete commands; infra/cloud/bootstrap.sh installs Docker, Java 17, uv, Python 3.11, clones over SSH with agent forwarding, creates the venv, starts the stack, applies the schema and runs the tests. Data is copied from the laptop with rsync (identical Parquet bytes) rather than downloaded again.
+- 2026-11-23: Compose ports bound to 127.0.0.1 (Kafka 9092, TimescaleDB 5432, Grafana 3000). On Linux, Docker-published ports bypass ufw, and the stack uses default passwords; Grafana on the VM is reached with an SSH tunnel. Takes effect on the laptop at the next `docker compose up -d` (containers recreated, topic to be re-created).
+- 2026-11-23: ingest/inspect_csv.sh skipped the first trade (it assumed a header, Binance files have none) and used BSD `date -r`; it now counts rows whose first column is numeric and falls back from GNU `date -d` to BSD `date -r`. NOTES values of 2026-11-10 were computed directly on all 408,526 rows.
 
 ## Sessions
 
@@ -131,6 +134,11 @@ Next: T20 (larger dataset).
 Done: ingest/build_dataset.py (resumable download, verify, convert, validate, delete raw, manifest) with 2 offline tests (39 in total); BTCUSDT and ETHUSDT 2026-08-01 to 2026-10-31 and six more symbols on 2026-11-01 downloaded and converted (1.6 GB Parquet).
 Blocked: nothing.
 Next: T23 (benchmark harness), T24 (resource and lag collection); T22 (cloud) needs a decision from Louis.
+
+### 2026-11-23 — T22
+Done: infra/cloud/README.md (machine, firewall, budget alert, setup, data copy, tunnel, stop/delete) and infra/cloud/bootstrap.sh (idempotent Ubuntu setup); Compose ports on loopback; inspect_csv.sh fixed (first row, Linux date); tests on every shell script, the Compose ports and inspect_csv (56 tests pass). NOTES placeholders of 10 and 12 Nov filled from fresh runs; E4 subsets and the busy E1 day (2026-08-21) defined; last raw files deleted.
+Blocked: running bootstrap.sh on a VM is for Louis (not run from here, so not yet tested on Linux).
+Next: T23 (benchmark harness), T24 (resource and lag collection).
 
 ## Quick start (in progress)
 
