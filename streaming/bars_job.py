@@ -6,6 +6,7 @@ import argparse
 import functools
 import json
 import os
+import signal
 import threading
 import time
 from datetime import datetime, timezone
@@ -52,7 +53,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Options (defaults from config/pipeline.toml, see pipeline_config): --config,
     --bootstrap, --topic, --windows (1s 1m), --watermark, --trigger, --starting-offsets,
     --max-offsets, --sink (db|console), --checkpoint-root, --dsn (PG_DSN overrides the
-    file), --progress-log (JSON-lines file, optional). Command-line values win."""
+    file), --progress-log (JSON-lines file, optional), --cores (Spark local[N], default all
+    cores), --shuffle-partitions (default 4). Command-line values win."""
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--config", default=None)
     known, _ = pre.parse_known_args(argv)
@@ -71,6 +73,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dsn")
     parser.add_argument("--progress-log", default=None,
                         help="append every query progress event as one JSON line to this file")
+    parser.add_argument("--cores", type=int, default=None,
+                        help="Spark master local[N] (default: local[*], every core)")
+    parser.add_argument("--shuffle-partitions", type=int, default=4,
+                        help="spark.sql.shuffle.partitions (state store partitions)")
     parser.set_defaults(**defaults)
     args = parser.parse_args(argv)
     unknown = set(args.windows) - set(WINDOWS)
@@ -79,12 +85,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def build_spark(app_name: str) -> SparkSession:
-    """Local SparkSession: as in T03, plus the session time zone forced to UTC."""
+def build_spark(app_name: str, cores: int | None = None,
+                shuffle_partitions: int = 4) -> SparkSession:
+    """Local SparkSession with local[cores] (local[*] if None), the given number of shuffle
+    partitions, and the session time zone forced to UTC."""
     spark = (SparkSession.builder
                  .appName(app_name)
-                 .master("local[*]")
-                 .config("spark.sql.shuffle.partitions", "4")
+                 .master(f"local[{cores or '*'}]")
+                 .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
                  .config("spark.sql.session.timeZone", "UTC")
                  .getOrCreate()
                 )
@@ -220,11 +228,13 @@ def start_db_query(bars: DataFrame, name: str, table: str, trigger: str,
 
 
 def main() -> None:
-    """Read -> parse -> watermark -> one bar query per window size; stop on Ctrl+C."""
+    """Read -> parse -> watermark -> one bar query per window size; stop on Ctrl+C or
+    SIGTERM (graceful: every query is stopped, then Spark)."""
     args = parse_args()
     print(f"config: windows={args.windows} trigger={args.trigger} watermark={args.watermark} "
-          f"max_offsets={args.max_offsets} topic={args.topic} checkpoint_root={args.checkpoint_root}")
-    spark = build_spark("bars-job")
+          f"max_offsets={args.max_offsets} topic={args.topic} checkpoint_root={args.checkpoint_root} "
+          f"cores={args.cores or '*'} shuffle_partitions={args.shuffle_partitions}")
+    spark = build_spark("bars-job", args.cores, args.shuffle_partitions)
     if args.progress_log:
         spark.streams.addListener(ProgressLogger(args.progress_log))
     queries = []
@@ -240,10 +250,16 @@ def main() -> None:
             queries.append(start_db_query(bars, name, table, args.trigger, checkpoint, args.dsn))
         else:
             queries.append(start_console_query(bars, name, args.trigger))
+    # SIGINT / SIGTERM only set a flag; the queries are stopped from the main loop. PySpark's
+    # own SIGINT handler calls the JVM while the main thread is blocked in a JVM call, which
+    # breaks the Py4J connection and leaves the stop half done.
+    stop_requested = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda signum, frame: stop_requested.set())
     try:
-        spark.streams.awaitAnyTermination()
-    except KeyboardInterrupt:
-        pass
+        while not stop_requested.is_set():
+            if spark.streams.awaitAnyTermination(1):   # a query ended (or failed: raises)
+                break
     finally:
         for query in queries:
             query.stop()

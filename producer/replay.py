@@ -24,7 +24,8 @@ def parse_args() -> argparse.Namespace:
     """Options: --symbol, --start, --end (one or more,required), --speed (default 'max'),
     --minutes (optional float), --parquet (default data/parquet/aggTrades),
     --bootstrap (default localhost:9092), --topic (default trades),
-    --limit (optional int: send only the first N trades, for quick tests)."""
+    --limit (optional int: send only the first N trades, for quick tests),
+    --summary-json (optional path: also write the summary as JSON, for the benchmark)."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--symbols", required=True,nargs="+")
     parser.add_argument("--start", required=True, type=date.fromisoformat)
@@ -35,6 +36,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bootstrap", default="localhost:9092")
     parser.add_argument("--topic", default="trades")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--summary-json", type=Path, default=None)
     return parser.parse_args()
 
 
@@ -148,6 +150,12 @@ def send_all(producer: Producer, topic: str, table: pa.Table,
 
 
 
+def write_summary(path: Path, summary: dict) -> None:
+    """Write the replay summary as one JSON object (creating the folder)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(summary, indent=2) + "\n")
+
+
 def main() -> None:
     """Load, send, flush, then print a summary: sent, delivered, failed, duration, msg/s."""
     args = parse_args()
@@ -175,6 +183,16 @@ def main() -> None:
     print(f"{args.symbols}: {sent} sent - {report.delivered} delivered - {report.failed} failed - {t1-t0:.2f} s load time - {t2-t1:.2f} s produce time - {report.delivered/(t2-t1):,.0f} msg/s throughput")
     print(f"{replay_duration:.1f} s replay - {market_s:.1f} s of the market  - {effective_speedup:.1f}x effective acceleration")
     print(f"{mlate * 1000:.1f} ms max lateness")
+    if args.summary_json:
+        write_summary(args.summary_json, {
+            "symbols": args.symbols, "start": args.start.isoformat(), "end": args.end.isoformat(),
+            "speed": args.speed, "minutes": args.minutes, "limit": args.limit, "topic": args.topic,
+            "sent": sent, "delivered": report.delivered, "failed": report.failed,
+            "load_s": t1 - t0, "produce_s": replay_duration,
+            "msg_per_s": report.delivered / replay_duration, "market_s": market_s,
+            "effective_speedup": effective_speedup, "max_lateness_ms": mlate * 1000,
+            "first_event_us": table["time_us"][0].as_py(), "last_event_us": table["time_us"][-1].as_py(),
+            "first_error": str(report.first_error) if report.first_error else None})
     if report.failed >= 1:
         print(f"First error: {report.first_error}")
         raise SystemExit(1)
