@@ -95,6 +95,9 @@ under "Decisions and findings".
 - 2026-11-23: bars_job gets --cores (local[N], default local[*]) and --shuffle-partitions (default 4, unchanged). With 4 shuffle partitions the stateful stage runs at most 4 tasks whatever the core count, so E2 must set --shuffle-partitions with the cores (to be decided at T26 and stated in the results). The harness passes every setting explicitly and records it in each row; checkpoints under checkpoints/bench, reset at each repetition.
 - 2026-11-23: Graceful job stop: SIGINT to a PySpark driver runs PySpark's own handler, which calls the JVM while the main thread is blocked in awaitAnyTermination: 'reentrant call' and Py4JError tracebacks, queries not stopped cleanly. bars_job now turns SIGINT/SIGTERM into a flag and polls awaitAnyTermination(1 s); the harness sends SIGTERM to the Python driver only (SIGKILL of the process group after 60 s). Job logs of the harness runs end without any traceback.
 - 2026-11-23: Harness checked on 4 smoke repetitions (logs/bench_smoke, not results): BTCUSDT 60 min and BTCUSDT + ETHUSDT 120 min of 2026-11-01 at max speed, default config; all status ok, 48,458 messages sent = input rows of each query, 11,238 one-second and 238 one-minute bars every time, wall time 14-17 s per repetition after the job start.
+- 2026-11-23: Resource sampling (T24): one row per second in resources.csv of the run folder (job and producer CPU and RSS with psutil over the process tree, the spark-submit JVM plus its Python driver; kafka and timescaledb CPU and memory; Kafka end offsets and lag per query). CPU 100 % = one core. docker stats --no-stream takes 2.0 s per call here (it waits for two samples), so one long-running `docker stats --format '{{json .}}'` stream is read instead: the daemon refreshes once a second (the CLI prints each value twice, every 0.5 s) and the sampler keeps the latest value. On macOS the container figures are relative to the Docker VM (5.8 GiB memory limit).
+- 2026-11-23: Lag = Kafka end offsets - end offsets of the query's last completed batch, summed over partitions. Means and peaks in the summary row are taken over the active part of a run (producer start to the end of the last batch with input), not the idle wait at the end.
+- 2026-11-23: Sampler check (logs/bench_smoke, not results; default config 50,000 / 5 s): BTCUSDT + ETHUSDT 30 min at x60: max lag 2,607, job CPU mean 54 %; BTCUSDT full day at max speed: max lag 408,526 (the producer finishes in about 1.3 s, before the first batch ends), lag back to 0 at the end, job CPU mean 68 % (peak 302 %), JVM + driver RSS peak 739 MiB, kafka peak 37 % CPU / 1,156 MiB, timescaledb peak 42 % CPU. Low CPU at max speed is the configuration cap (50,000 offsets per 5 s trigger), which E1 lifts.
 
 ## Sessions
 
@@ -148,6 +151,11 @@ Next: T23 (benchmark harness), T24 (resource and lag collection).
 Done: bench/run.py (one configuration N times: clean state, job with progress log, producer, end detection, graceful stop, metrics, one CSV row per repetition, raw files in results/raw/<experiment>/<run_id>/), bench/metrics.py (pure functions), bench/offsets.py (Kafka end offsets); replay.py --summary-json; bars_job --cores, --shuffle-partitions and a clean SIGTERM stop; 11 tests (67 in total).
 Blocked: nothing.
 Next: T24 (CPU, memory and consumer lag sampling in the harness).
+
+### 2026-11-23 — T24
+Done: bench/sampler.py (process-tree CPU and memory with psutil, docker stats stream, consumer lag from Kafka watermark offsets and the progress log, CSV time series, summary over the active window) wired into bench/run.py; psutil added to requirements.txt; 7 tests (74 in total).
+Blocked: nothing.
+Next: T25 (E1 saturation, with 2026-11-01 and the busy day 2026-08-21), T26 (E2 cores), T28 (E4).
 
 ## Quick start (in progress)
 
