@@ -261,9 +261,20 @@ def main() -> None:
             if spark.streams.awaitAnyTermination(1):   # a query ended (or failed: raises)
                 break
     finally:
+        stop_all(spark, queries)
+
+
+def stop_all(spark: SparkSession, queries: list) -> None:
+    """Stop the queries, then Spark. Ctrl+C in a terminal signals the whole process group,
+    so the JVM may already be shutting Spark down: stopping then fails, which is harmless
+    (progress is in the checkpoint and the upserts are idempotent), so it is only reported."""
+    try:
         for query in queries:
             query.stop()
         spark.stop()
+    except Exception as error:          # Py4J error from a SparkContext already stopped
+        first_line = str(error).strip().splitlines()[0] if str(error).strip() else type(error).__name__
+        print(f"Spark was already stopping ({first_line}); progress is kept in the checkpoint.")
 
 
 if __name__ == "__main__":

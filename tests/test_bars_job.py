@@ -76,3 +76,29 @@ def test_progress_log_records_watermark_drops(spark, tmp_path):
                for r in sorted(progress, key=lambda r: r["batchId"])]
     assert dropped[:3] == [0, 0, 1]
     assert all("batchId" in r and "durationMs" in r for r in progress)
+
+
+def test_stop_all_tolerates_a_spark_already_stopped(capsys):
+    """Ctrl+C reaches the JVM too: if stopping fails because Spark is already stopping, the
+    error is reported in one line, not raised; otherwise every query and Spark are stopped."""
+    from bars_job import stop_all
+
+    class Stoppable:
+        def __init__(self, error=None):
+            """Record stop calls; raise error on stop if given."""
+            self.stopped, self.error = False, error
+
+        def stop(self):
+            """Stop, or fail like a query of a stopped SparkContext."""
+            if self.error:
+                raise self.error
+            self.stopped = True
+
+    queries, spark = [Stoppable(), Stoppable()], Stoppable()
+    stop_all(spark, queries)
+    assert all(q.stopped for q in queries) and spark.stopped
+
+    dead = RuntimeError("Cannot call methods on a stopped SparkContext.\nstack...")
+    stop_all(Stoppable(), [Stoppable(dead)])
+    assert "Spark was already stopping (Cannot call methods on a stopped SparkContext.)" \
+        in capsys.readouterr().out
