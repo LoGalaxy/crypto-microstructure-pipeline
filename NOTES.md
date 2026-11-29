@@ -111,6 +111,9 @@ under "Decisions and findings".
 - 2026-11-29: E3 design: busy day 2026-08-21, first 10 minutes, x10, 4 partitions, 500,000 offsets; 10 % of the trades (seeded) are sent up to 20 s of event time late (uniform delay), which reorders them in Kafka; grid trigger {1 s, 5 s} x watermark {0, 2, 10, 30 s}, 3 repetitions. Completeness is measured on the trades before the cutoff (last event - 60 s rounded down to the minute: 18,256 trades, identical in every run), lost share = 1 - trades in the bars ending at or before the cutoff / trades sent before it.
 - 2026-11-29: E3 results (means of 3): trigger 1 s: lost share of bars_1s 2.51 % (watermark 0 s), 1.48 % (2 s), 0 (10 s), 0 (30 s); bars_1m 0.11 %, 0.03 %, 0, 0; p50 latency of bars_1s 1.39 / 1.57 / 2.23 / 4.19 s. Trigger 5 s: no loss at any watermark; p50 latency 7.11 / 7.32 / 8.13 / 10.11 s. A watermark of W seconds costs about W / 10 s of wall time at x10 (30 s watermark: +2.8 s).
 - 2026-11-29: E3 reading: the tolerance to late data is not the watermark alone. Late rows are filtered against the watermark of the previous micro-batch (2026-11-23), so a trade survives if its delay is below the watermark plus the event time covered by one batch (trigger x replay speed: 10 s at 1 s / x10, 50 s at 5 s / x10). With delays uniform on [0, 20 s] and a batch boundary uniformly placed, this back-of-the-envelope model predicts 2.5 % lost (watermark 0) and 1.6 % (2 s) for the 1 s trigger and 0 elsewhere, close to the measured 2.51 % and 1.48 %. 1-minute bars lose far less: a late trade is lost only if its whole minute has already been closed. In a live system (x1) one batch covers only the trigger interval, so the watermark must cover the expected disorder by itself.
+- 2026-11-29: E4 method: bench/batch_run.py reads every input file once before the runs (warm OS cache), then for each repetition runs 1, 7, 31 and 93 days with Spark (batch/bars_batch.py, local[8], driver memory 4 GB) then DuckDB (batch/bars_duckdb.py, 8 threads), both window sizes, each engine writing to its own folder (data/derived/e4/<engine>). Peak memory = RSS of the process tree (JVM + Python for Spark) sampled every 0.2 s. The Docker stack was stopped at the start of E4 to free memory (during the cache warm-up or the first 1-day runs).
+- 2026-11-29: E4 results (3 repetitions, means; BTCUSDT + ETHUSDT ending 2026-11-01): 1 day (650,656 trades, 9.7 MB): Spark 8.72 s total / 6.98 s compute, DuckDB 0.47 / 0.21 s; 7 days (10.6 M trades, 130 MB): Spark 16.66 / 15.30 s, DuckDB 1.38 / 1.01 s; 31 days (43.9 M, 529 MB): Spark 41.11 / 38.86 s, DuckDB 3.32 / 3.15 s; 93 days (138.6 M, 1.66 GB): Spark 118.92 / 116.61 s, DuckDB 13.68 / 13.51 s. Spark start-up 1.4-2.3 s. Peak RSS Spark 1,152 / 2,115 / 2,330 / 2,672 MiB, DuckDB 85 / 765 / 2,361 / 2,638 MiB. Both engines produce the same bar counts at every size (93 days: 12,642,864 one-second and 267,840 one-minute bars). 24 runs, all ok, all at commit 932aa14.
+- 2026-11-29: E4 reading: DuckDB is faster at every size; the ratio of total times falls from 18.6x (1 day) to 12.1x (7 days), 12.4x (31 days) and 8.7x (93 days) as Spark's fixed costs (JVM, planning, task scheduling) are amortised, but there is no crossover up to 3 months on one machine: 138.6 M trades in 13.5 s of compute is about 10 M trades/s for DuckDB against 1.2 M trades/s for Spark. Spark's advantage, distributing over several machines, is not tested here.
 
 ## Sessions
 
@@ -199,6 +202,11 @@ Next: T27.
 Done: E3, trigger {1 s, 5 s} x watermark {0, 2, 10, 30 s} with 10 % of the trades up to 20 s late, 3 repetitions (results/e3_watermark.csv, figure e3_watermark). Loss from 2.51 % (1 s trigger, no watermark) to 0 (10 s watermark), explained by the previous-batch watermark rule.
 Blocked: nothing.
 Next: T28.
+
+### 2026-11-29 — T28
+Done: E4, Spark batch vs DuckDB on 1, 7, 31 and 93 days, 3 repetitions (results/e4_batch.csv, figure e4_batch). DuckDB 8.7x to 18.6x faster, no crossover; same bar counts for both engines.
+Blocked: nothing.
+Next: T30-T32 (signal study).
 
 ## Quick start (in progress)
 
