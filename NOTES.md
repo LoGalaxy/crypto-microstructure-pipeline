@@ -244,6 +244,11 @@ Done: final README (summary, Mermaid architecture, technologies, data, quick sta
 Blocked: license: to be decided by Louis (none added).
 Next: T36 (fresh-clone test, archive, tag).
 
+### 2026-11-29 — T36
+Done: exact pins in requirements.txt; fresh-clone test in a temporary folder outside the repository: clone over SSH, new venv from requirements.txt, pytest (all pass), stack started from the clone (containers recreated with the ports on 127.0.0.1; same Docker volumes, so the schema already existed and apply_sql.sh ran idempotently), one day downloaded, verified and converted (408,526 + 242,130 rows), README quick start run as written: 4,906 messages sent and delivered at 10.0x, 9 one-minute bars per symbol (the last minute is withheld by the watermark), 0 duplicates, dashboard provisioned in folder Pipeline. Fixed the Ctrl+C stop traceback it revealed. Source archive built with git archive outside the repository and checked with unzip -l; history check OK.
+Blocked: tag v1.0 not pushed: a pushed tag cannot be deleted under the project rules, so Louis pushes it after his final review (command in the hand-over).
+Next: report and Canvas submission (Louis and the group).
+
 ## Quick start
 
 See README.md (quick start, experiment commands, results).
