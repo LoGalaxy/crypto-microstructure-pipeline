@@ -116,6 +116,7 @@ under "Decisions and findings".
 - 2026-11-29: E4 reading: DuckDB is faster at every size; the ratio of total times falls from 18.6x (1 day) to 12.1x (7 days), 12.4x (31 days) and 8.7x (93 days) as Spark's fixed costs (JVM, planning, task scheduling) are amortised, but there is no crossover up to 3 months on one machine: 138.6 M trades in 13.5 s of compute is about 10 M trades/s for DuckDB against 1.2 M trades/s for Spark. Spark's advantage, distributing over several machines, is not tested here.
 - 2026-11-29: Signal dataset (T30): 1-minute batch bars of BTCUSDT and ETHUSDT 2026-08-01 to 2026-11-01 (batch/bars_batch.py, local[8], 1m only: 267,840 bars, 59.1 s); 133,920 minutes per symbol (93 full days, no missing minute), 133,919 with a next-minute return. The look-ahead check (check_no_lookahead) passes on the full dataset.
 - 2026-11-29: Signal study (T31), daily Spearman IC of ofi_t, mean over 93 days: with the same-minute return 0.623 (BTCUSDT) and 0.513 (ETHUSDT), so the OFI sign is right and OFI mostly describes the move of its own minute. Next minute: BTCUSDT 0.039 (t = 7.9, positive on 81 % of days), ETHUSDT 0.0004 (t = 0.1). 5 / 15 / 60 minutes: BTCUSDT 0.006 / -0.004 / -0.004 (|t| < 2), ETHUSDT -0.019 / -0.023 / -0.025 (t = -5.8 / -5.4 / -5.0, a small reversal). Next-minute return by OFI decile: BTCUSDT -0.21 bp (decile 1) to +0.19 bp (decile 10), standard errors about 0.03 bp; ETHUSDT -0.07 bp to +0.02 bp, not monotonic.
+- 2026-11-29: Out-of-sample test (T32): expanding walk-forward by month (thresholds = 10th and 90th percentiles of ofi on the previous months; test months 2026-09, 2026-10 and the single day 2026-11-01), long above / short below, held one minute, 20 bp per round trip (assumption: taker fees plus half-spread, not measured). BTCUSDT 16,022 trades, gross mean 0.21 bp (s.e. 0.026), hit rate 50.8 %, net -19.79 bp; ETHUSDT 16,921 trades, gross 0.03 bp (s.e. 0.037), hit rate 48.9 %, net -19.97 bp. The BTCUSDT effect is real but its size (about 0.2 bp per trade) is about 100 times smaller than the assumed cost: no trading value at a one-minute horizon for a taker.
 
 ## Sessions
 
@@ -224,6 +225,11 @@ Next: T31.
 Done: daily IC, IC summary and OFI deciles (results/signal/ic_daily.csv, ic_summary.csv, deciles.csv; figures e5_deciles and e5_ic_decay). Next-minute IC 0.039 for BTCUSDT (t = 7.9), none for ETHUSDT.
 Blocked: nothing.
 Next: T32.
+
+### 2026-11-29 — T32
+Done: walk-forward out-of-sample test with 20 bp per round trip (results/signal/oos.csv): gross 0.21 bp per trade for BTCUSDT, net about -19.8 bp; no trading value at one minute.
+Blocked: nothing.
+Next: T33 (results complete), T34 (README).
 
 ## Quick start (in progress)
 
