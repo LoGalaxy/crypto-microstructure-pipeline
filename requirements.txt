@@ -1,11 +1,14 @@
-pyspark==3.5.*
-confluent-kafka
-pyarrow
-pandas
-duckdb
-psycopg2-binary
-psutil
-requests
-matplotlib
-scipy
-pytest
+# Direct dependencies, exact versions used for every result in results/ (Python 3.11).
+# pyspark must match the Spark Kafka connector version (streaming/run_local.sh reads it).
+pyspark==3.5.9
+confluent-kafka==2.16.1
+pyarrow==26.0.1
+pandas==3.1.1
+numpy==2.4.6
+scipy==1.17.1
+duckdb==2.0.0
+psycopg2-binary==2.9.13
+psutil==7.2.2
+requests==2.34.2
+matplotlib==3.11.2
+pytest==9.2.0
