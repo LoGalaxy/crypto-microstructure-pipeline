@@ -10,8 +10,13 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 from confluent_kafka import KafkaError, Message, Producer
 
+from disorder import with_disorder
+
 MESSAGE_COLUMNS: list[str] = ["agg_trade_id", "price", "quantity", "first_trade_id", "last_trade_id", "time_us", "is_buyer_maker"]
-WAIT_THRESHOLD_S = 0.001 
+WAIT_THRESHOLD_S = 0.001
+# Completeness is measured on the trades before this margin from the last event: the
+# windows of the last seconds are never closed by the watermark once data stops.
+COMPLETENESS_MARGIN_S = 60
 
 def parse_speed(text: str) -> float | None:
     """'max' -> None (no pacing); otherwise a positive float such as '10'."""
@@ -25,7 +30,9 @@ def parse_args() -> argparse.Namespace:
     --minutes (optional float), --parquet (default data/parquet/aggTrades),
     --bootstrap (default localhost:9092), --topic (default trades),
     --limit (optional int: send only the first N trades, for quick tests),
-    --summary-json (optional path: also write the summary as JSON, for the benchmark)."""
+    --summary-json (optional path: also write the summary as JSON, for the benchmark),
+    --disorder-fraction, --disorder-max-ms, --disorder-seed (simulated network jitter:
+    a fraction of the trades is sent up to max-ms of event time late, see disorder.py)."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--symbols", required=True,nargs="+")
     parser.add_argument("--start", required=True, type=date.fromisoformat)
@@ -37,6 +44,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--topic", default="trades")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--summary-json", type=Path, default=None)
+    parser.add_argument("--disorder-fraction", type=float, default=0.0)
+    parser.add_argument("--disorder-max-ms", type=float, default=0.0)
+    parser.add_argument("--disorder-seed", type=int, default=42)
     return parser.parse_args()
 
 
@@ -123,30 +133,46 @@ class DeliveryReport:
             self.delivered += 1
 
 
+def iter_rows(table: pa.Table):
+    """Rows of the table as dicts, 50,000 at a time."""
+    for batch in table.to_batches(max_chunksize=50_000):
+        yield from batch.to_pylist()
+
+
 def send_all(producer: Producer, topic: str, table: pa.Table,
-             report: DeliveryReport, limit: int | None, clock: ReplayClock) -> tuple[int,float]:
-    """Produce every row of the table to Kafka. Return the number of messages produced."""
-    batches = table.to_batches(max_chunksize=50_000)
+             report: DeliveryReport, limit: int | None, clock: ReplayClock,
+             disorder_fraction: float = 0.0, disorder_max_ms: float = 0.0,
+             disorder_seed: int = 42) -> tuple[int, float]:
+    """Produce every row of the table to Kafka, paced on the event time at which each row
+    is sent (later than its own time for a row delayed by the disorder injection).
+    Return (messages produced, max lateness of the producer in seconds)."""
     sent = 0
     max_lateness = 0.0
-    for batch in batches:
-        for line in batch.to_pylist():
-            lateness = clock.wait_until_due(line["time_us"], producer)
-            max_lateness = max(max_lateness, lateness)
-            key, mes = to_message(line,line["symbol"])
-            while True:
-                try:
-                    producer.produce(topic, key=key, value=mes, on_delivery=report)
-                    sent += 1
-                    break
-                except BufferError:
-                    producer.poll(0.5)
-            if sent % 10000 == 0:
-                producer.poll(0)
-            if limit and limit == sent:
-                return (sent,max_lateness)
+    for send_us, line in with_disorder(iter_rows(table), disorder_fraction, disorder_max_ms,
+                                       disorder_seed):
+        lateness = clock.wait_until_due(send_us, producer)
+        max_lateness = max(max_lateness, lateness)
+        key, mes = to_message(line, line["symbol"])
+        while True:
+            try:
+                producer.produce(topic, key=key, value=mes, on_delivery=report)
+                sent += 1
+                break
+            except BufferError:
+                producer.poll(0.5)
+        if sent % 10000 == 0:
+            producer.poll(0)
+        if limit and limit == sent:
+            return (sent, max_lateness)
+    return (sent, max_lateness)
 
-    return (sent,max_lateness)
+
+def completeness_cutoff(table: pa.Table) -> tuple[int, int]:
+    """(cutoff_us, trades before it): the cutoff is COMPLETENESS_MARGIN_S before the last
+    event, rounded down to a whole minute (so 1 s and 1 min windows both align on it)."""
+    last = table["time_us"][-1].as_py()
+    cutoff = (last - COMPLETENESS_MARGIN_S * 1_000_000) // 60_000_000 * 60_000_000
+    return cutoff, pc.sum(pc.less(table["time_us"], cutoff)).as_py() or 0
 
 
 
@@ -171,7 +197,8 @@ def main() -> None:
              table, 
              report, 
              args.limit,
-             clock)
+             clock,
+             args.disorder_fraction, args.disorder_max_ms, args.disorder_seed)
     producer.flush()
     t2 = time.perf_counter()
 
@@ -184,7 +211,11 @@ def main() -> None:
     print(f"{replay_duration:.1f} s replay - {market_s:.1f} s of the market  - {effective_speedup:.1f}x effective acceleration")
     print(f"{mlate * 1000:.1f} ms max lateness")
     if args.summary_json:
+        cutoff_us, before_cutoff = completeness_cutoff(table)
         write_summary(args.summary_json, {
+            "disorder_fraction": args.disorder_fraction, "disorder_max_ms": args.disorder_max_ms,
+            "disorder_seed": args.disorder_seed, "cutoff_us": cutoff_us,
+            "trades_before_cutoff": before_cutoff if not args.limit else None,
             "symbols": args.symbols, "start": args.start.isoformat(), "end": args.end.isoformat(),
             "speed": args.speed, "minutes": args.minutes, "limit": args.limit, "topic": args.topic,
             "sent": sent, "delivered": report.delivered, "failed": report.failed,
