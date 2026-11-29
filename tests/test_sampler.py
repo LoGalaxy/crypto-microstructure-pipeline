@@ -148,3 +148,12 @@ def test_summarize_uses_only_the_active_window():
     assert out["job_rss_max_mib"] == 700 and out["1s_max_lag"] == 80
     assert out["kafka_cpu_mean_pct"] == 4.0 and out["kafka_mem_max_mib"] == 1000.0
     assert out["producer_cpu_mean_pct"] is None and out["timescaledb_mem_max_mib"] is None
+
+
+def test_summarize_reports_the_largest_gap_between_samples():
+    """A gap far above the sampling period (machine asleep) is visible in the summary,
+    over the whole run, not only the active window."""
+    rows = [{"t_us": t} for t in (0, 1_000_000, 2_000_000, 700_000_000, 701_000_000)]
+    out = sampler.summarize(rows, [], since_us=0, until_us=1_500_000)
+    assert out["max_sample_gap_s"] == pytest.approx(698.0)
+    assert sampler.summarize([], [])["max_sample_gap_s"] == 0

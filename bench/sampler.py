@@ -241,6 +241,10 @@ def summarize(rows: list[dict], labels, containers=CONTAINERS,
     kept = [r for r in rows if (since_us is None or r["t_us"] >= since_us)
             and (until_us is None or r["t_us"] <= until_us)]
     out: dict = {"samples": len(kept)}
+    # Largest interval between two consecutive samples of the whole run: far above the
+    # sampling period, it means the machine was suspended (sleep) during the run.
+    times = [r["t_us"] for r in rows]
+    out["max_sample_gap_s"] = max((b - a for a, b in zip(times, times[1:])), default=0) / 1e6
 
     def column(key):
         return [r.get(key) for r in kept]

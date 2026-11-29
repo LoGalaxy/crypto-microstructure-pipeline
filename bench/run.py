@@ -48,6 +48,7 @@ WINDOW_LABELS = ("1s", "1m")
 EXPERIMENT_PATTERN = re.compile(r"[a-z0-9][a-z0-9_]*")
 START_TIMEOUT_S = 240          # JVM start, Kafka connector download on a first run
 STOP_TIMEOUT_S = 60
+SUSPENDED_GAP_S = 10           # a longer gap between two resource samples = machine asleep
 
 LATENCY_SQL = """
 SELECT count(*),
@@ -74,6 +75,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--minutes", type=float, default=None,
                         help="replay only the first N minutes of market time")
     parser.add_argument("--speed", default="max", help="replay speed factor, or 'max'")
+    parser.add_argument("--disorder-fraction", type=float, default=0.0,
+                        help="share of trades sent late (simulated network jitter)")
+    parser.add_argument("--disorder-max-ms", type=float, default=0.0,
+                        help="maximum delay of a late trade, in ms of event time")
     parser.add_argument("--partitions", type=int, default=4, help="topic partitions")
     parser.add_argument("--cores", type=int, default=None,
                         help="Spark local[N] (default: every core, local[*])")
@@ -84,6 +89,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--windows", nargs="+", choices=WINDOW_LABELS,
                         default=defaults["windows"])
     parser.add_argument("--repetitions", type=int, default=1)
+    parser.add_argument("--retries", type=int, default=1,
+                        help="extra attempts for a repetition that did not finish normally "
+                             "(the failed attempt stays in the CSV with its status)")
     parser.add_argument("--warmup-s", type=float, default=0.0,
                         help="seconds after the first non-empty batch excluded from the "
                              "processing rate and the latency")
@@ -132,6 +140,9 @@ def producer_command(args: argparse.Namespace, summary_json: Path) -> list[str]:
                "--topic", args.topic, "--summary-json", str(summary_json)]
     if args.minutes:
         command += ["--minutes", str(args.minutes)]
+    if args.disorder_fraction:
+        command += ["--disorder-fraction", str(args.disorder_fraction),
+                    "--disorder-max-ms", str(args.disorder_max_ms)]
     return command
 
 
@@ -139,6 +150,7 @@ def config_values(args: argparse.Namespace) -> dict:
     """Every configuration value of a repetition, as flat CSV-friendly fields."""
     return {"symbols": " ".join(args.symbols), "start": args.start.isoformat(),
             "end": args.end.isoformat(), "minutes": args.minutes, "speed": args.speed,
+            "disorder_fraction": args.disorder_fraction, "disorder_max_ms": args.disorder_max_ms,
             "partitions": args.partitions, "cores": args.cores or "all",
             "shuffle_partitions": args.shuffle_partitions, "trigger": args.trigger,
             "watermark": args.watermark, "max_offsets": args.max_offsets,
@@ -232,22 +244,29 @@ def wait_started(job: subprocess.Popen, progress_log: Path, n_queries: int) -> b
     return False
 
 
-def db_metrics(dsn: str, label: str, first_batch_id: int | None) -> dict:
-    """Bars, trades in bars and latency percentiles (bars of batches >= first_batch_id,
-    i.e. warm-up excluded) for one bar table."""
+def db_metrics(dsn: str, label: str, first_batch_id: int | None,
+               cutoff_us: int | None = None) -> dict:
+    """Bars, trades in bars, trades in the bars ending at or before cutoff_us (to compare
+    with the trades sent before it: the difference is what the watermark dropped) and
+    latency percentiles (bars of batches >= first_batch_id, i.e. warm-up excluded)."""
     table = f"bars_{label}"
     with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
-        cur.execute(f"SELECT count(*), coalesce(sum(n_agg_trades), 0) FROM {table}")
-        bars, trades = cur.fetchone()
+        cur.execute(f"SELECT count(*), coalesce(sum(n_agg_trades), 0), "
+                    f"coalesce(sum(n_agg_trades) FILTER (WHERE window_end <= to_timestamp(%s / 1e6)), 0) "
+                    f"FROM {table}", (cutoff_us if cutoff_us is not None else 0,))
+        bars, trades, complete = cur.fetchone()
         cur.execute(LATENCY_SQL, (table, first_batch_id if first_batch_id is not None else 0))
         n, *latencies = cur.fetchone()
     conn.close()
     p50, p95, p99, worst = (float(v) if v is not None else None for v in latencies)
-    return {"bars": int(bars), "trades_in_bars": int(trades), "lat_n": int(n),
+    return {"bars": int(bars), "trades_in_bars": int(trades),
+            "trades_before_cutoff": int(complete) if cutoff_us is not None else None,
+            "lat_n": int(n),
             "lat_p50_ms": p50, "lat_p95_ms": p95, "lat_p99_ms": p99, "lat_max_ms": worst}
 
 
-def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets) -> dict:
+def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets,
+                   attempt: int = 1) -> dict:
     """One clean repetition; returns its summary row (also written to summary.json)."""
     started_at = datetime.now(timezone.utc)
     run_id = f"{started_at:%Y%m%dT%H%M%SZ}_r{rep:02d}"
@@ -257,6 +276,7 @@ def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets)
     names = [f"bars_{label}" for label in args.windows]
     commit, dirty = git_state()
     row = {"run_id": run_id, "experiment": args.experiment, "repetition": rep,
+           "attempt": attempt,
            "timestamp_utc": started_at.isoformat(timespec="seconds"), "status": "ok",
            "git_commit": commit, "git_dirty": dirty, "machine": machine_description(),
            **config_values(args)}
@@ -303,6 +323,8 @@ def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets)
                     row["status"] = "producer_failed"
                     break
                 kafka_end = offsets()
+                row["kafka_partitions_with_data"] = sum(1 for v in kafka_end.values() if v > 0)
+                row["kafka_end_offsets"] = " ".join(f"{p}:{v}" for p, v in sorted(kafka_end.items()))
             if kafka_end is not None and is_done(read_progress(progress_log), names,
                                                  kafka_end, args.idle_s,
                                                  time.time_ns() // 1000):
@@ -316,11 +338,12 @@ def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets)
         stop_job(job)
 
     summary_path = run_dir / "producer.json"
-    if summary_path.exists():
-        producer_summary = json.loads(summary_path.read_text())
-        for key in ("sent", "delivered", "failed", "load_s", "produce_s", "msg_per_s",
-                    "market_s", "effective_speedup", "max_lateness_ms"):
-            row[f"producer_{key}"] = producer_summary.get(key)
+    producer_summary = json.loads(summary_path.read_text()) if summary_path.exists() else {}
+    for key in ("sent", "delivered", "failed", "load_s", "produce_s", "msg_per_s",
+                "market_s", "effective_speedup", "max_lateness_ms", "trades_before_cutoff"):
+        if key in producer_summary:
+            row[f"producer_{key}"] = producer_summary[key]
+    cutoff_us = producer_summary.get("cutoff_us")
     records = read_progress(progress_log)
     last_input_end_us = None
     for label, name in zip(args.windows, names):
@@ -331,12 +354,18 @@ def run_repetition(args: argparse.Namespace, rep: int, offsets: KafkaEndOffsets)
                     "measured_s", "rate_rows_s", "mean_batch_ms", "max_batch_ms",
                     "dropped_by_watermark"):
             row[f"{label}_{key}"] = stats[key]
-        for key, value in db_metrics(args.dsn, label, stats["first_measured_batch_id"]).items():
+        for key, value in db_metrics(args.dsn, label, stats["first_measured_batch_id"],
+                                     cutoff_us).items():
             row[f"{label}_{key}"] = value
+        if cutoff_us is not None and producer_summary.get("trades_before_cutoff"):
+            sent = producer_summary["trades_before_cutoff"]
+            row[f"{label}_lost_share"] = 1 - row[f"{label}_trades_before_cutoff"] / sent
     # Resource means and peaks over the active part of the run: producer start to the end
     # of the last batch with input (the idle wait at the end is left out).
     row.update(summarize(samples, args.windows, since_us=int(wall_start * 1e6),
                          until_us=last_input_end_us))
+    if row["status"] == "ok" and row["max_sample_gap_s"] > SUSPENDED_GAP_S:
+        row["status"] = "suspended"          # the measurements span a machine sleep
     return finish(row, run_dir)
 
 
@@ -366,8 +395,11 @@ def main() -> None:
     failed = 0
     try:
         for rep in range(1, args.repetitions + 1):
-            row = run_repetition(args, rep, offsets)
-            append_csv(csv_path, row)
+            for attempt in range(1, args.retries + 2):
+                row = run_repetition(args, rep, offsets, attempt)
+                append_csv(csv_path, row)
+                if row["status"] == "ok":
+                    break
             failed += row["status"] != "ok"
     finally:
         offsets.close()
