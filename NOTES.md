@@ -107,6 +107,7 @@ under "Decisions and findings".
 - 2026-11-29: E1 with the original cap (50,000 offsets per 5 s trigger): the rate is pinned at 10,000 rows/s on both days (9,831 and 10,022 rows/s), p50 32.3 s on the quiet day and 210 s on the busy day: the configuration, not the machine, is the limit. On the busy day the backlog watermark loss of 2026-11-23 becomes massive: 42.5 % of the trades before the cutoff are missing from bars_1s (42.4 % from bars_1m), 65,000 rows dropped by the watermark per run, same in the 3 repetitions (1,789 to 1,791 one-minute bars instead of 2,878). The quiet day loses 0.10-0.12 % (2,872 one-minute bars: the ETHUSDT minutes already analysed on 2026-11-23). With the cap lifted, no run of E1 lost a trade.
 - 2026-11-29: E2 decision: 8 shuffle partitions for every core count (the stateful stage can always use up to 8 tasks), so the only variable is local[N]. 8 symbols of 2026-11-01 (1,155,493 trades) at max speed, 8 topic partitions, trigger 1 s, 500,000 offsets: the producer finishes before the first batch, so every run is a backlog drain.
 - 2026-11-29: E2 (cores, 3 repetitions, means): 1 s query 38,733 / 47,799 / 53,286 / 50,490 rows/s and 1 min query 53,583 / 97,588 / 124,905 / 115,610 rows/s for 1 / 2 / 4 / 8 cores; p50 latency (1 s bars) 22.7 / 14.4 / 12.7 / 12.7 s. Speed-up 1 to 4 cores: 1.38x (1 s query), 2.33x (1 min query); no gain from 4 to 8. Likely reasons, not separated by this experiment: the M3 has 4 performance and 4 efficiency cores; Kafka, TimescaleDB (Docker VM) and the producer run on the same cores; the 1 s query writes 315,139 bars per run, collected to the driver and upserted by one psycopg2 connection (foreachBatch), which does not scale with cores; the symbol skew (BTCUSDT 35 % of the trades) limits the parallelism of the stateful stage.
+- 2026-11-29: E2b (topic partitions 1 / 2 / 4 / 8, 8 cores, 3 repetitions, means): 1 s query 56,196 / 58,968 / 54,897 / 63,460 rows/s, 1 min query 111,645 / 127,379 / 122,183 / 133,705 rows/s, p50 latency 14.3 / 13.1 / 12.9 / 11.0 s. With 8 partitions only 5 receive data (key = symbol hash of the 8 symbols). On one machine the number of Kafka partitions is not the bottleneck: the differences are of the order of the run-to-run spread.
 
 ## Sessions
 
@@ -185,6 +186,11 @@ Next: T26 (cores), T26b (partitions).
 Done: E2, 1 / 2 / 4 / 8 cores with 8 shuffle partitions, 8 symbols at max speed, 3 repetitions (results/e2_cores.csv, figure e2_cores). Speed-up 1.38x (1 s query) and 2.33x (1 min query) from 1 to 4 cores, none beyond.
 Blocked: nothing.
 Next: T26b.
+
+### 2026-11-29 — T26b
+Done: E2b, 1 / 2 / 4 / 8 topic partitions on 8 cores, 3 repetitions (results/e2b_partitions.csv, figure e2b_partitions). No measurable effect on one machine; only 5 of 8 partitions receive data.
+Blocked: nothing.
+Next: T27.
 
 ## Quick start (in progress)
 
