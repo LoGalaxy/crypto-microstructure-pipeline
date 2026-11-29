@@ -36,7 +36,7 @@ under "Decisions and findings".
 - 2026-11-12: Checkpoint must be deleted together with the table after a topic reset or a query change (streaming/reset_bars.sh).
 - 2026-11-12: Full day BTCUSDT 2026-11-01: 1,439 bars (00:00-23:58 UTC), 0 duplicates; stop/restart test gives the same total. (Values re-measured on 2026-11-23 with the current job and default config: restart_test.sh BTCUSDT, kill -9 after 4 committed batches, identical fingerprint, 0 duplicates.)
 - 2026-11-12: Kafka retention (24 h) silently deleted the replayed day: end offset stayed at 408,526 but the log start offset moved to the end, so "earliest" pointed past all data. Retention raised to 168 h; count_topic.sh now reports available messages (end - start).
-- 2026-11-12: Grafana fully provisioned from the repo (data source uid "timescaledb", dashboards from infra/grafana/dashboards). Grafana reaches the DB at timescaledb:5432 (container network), not localhost.
+- 2026-11-12: Grafana fully provisioned from the repo (data source uid "timescaledb", dashboards from infra/grafana/dashboards). (Wrong for the dashboard: corrected on 2026-11-29 below.) Grafana reaches the DB at timescaledb:5432 (container network), not localhost.
 - 2026-11-12: Dashboard "Market pipeline": candlestick OHLC, trades per minute, pipeline stats. Time zone UTC and absolute range 2026-11-01 saved with the dashboard (data is historical).
 - 2026-11-12: End-to-end demo: full day replayed and processed in ~48 s; dashboard fills live (5 s refresh). (Re-measured on 2026-11-23: BTCUSDT 2026-11-01 at max speed, job already running with the default config (50,000 offsets, 5 s trigger, 1 s + 1 min queries); replay 1.3 s, last bar written 48.1 s after the replay started, 9 non-empty batches per query.)
 - 2026-11-13: Unit tests (pytest, tests/test_features.py) on hand-written trades: types and µs time unit, malformed messages dropped, producer/Spark JSON contract, open/close by event time with shuffled rows, same-microsecond tie-break, window boundaries, counts and volume, symbol separation, signed quantity.
@@ -98,6 +98,7 @@ under "Decisions and findings".
 - 2026-11-23: Resource sampling (T24): one row per second in resources.csv of the run folder (job and producer CPU and RSS with psutil over the process tree, the spark-submit JVM plus its Python driver; kafka and timescaledb CPU and memory; Kafka end offsets and lag per query). CPU 100 % = one core. docker stats --no-stream takes 2.0 s per call here (it waits for two samples), so one long-running `docker stats --format '{{json .}}'` stream is read instead: the daemon refreshes once a second (the CLI prints each value twice, every 0.5 s) and the sampler keeps the latest value. On macOS the container figures are relative to the Docker VM (5.8 GiB memory limit).
 - 2026-11-23: Lag = Kafka end offsets - end offsets of the query's last completed batch, summed over partitions. Means and peaks in the summary row are taken over the active part of a run (producer start to the end of the last batch with input), not the idle wait at the end.
 - 2026-11-23: Sampler check (logs/bench_smoke, not results; default config 50,000 / 5 s): BTCUSDT + ETHUSDT 30 min at x60: max lag 2,607, job CPU mean 54 %; BTCUSDT full day at max speed: max lag 408,526 (the producer finishes in about 1.3 s, before the first batch ends), lag back to 0 at the end, job CPU mean 68 % (peak 302 %), JVM + driver RSS peak 739 MiB, kafka peak 37 % CPU / 1,156 MiB, timescaledb peak 42 % CPU. Low CPU at max speed is the configuration cap (50,000 offsets per 5 s trigger), which E1 lifts.
+- 2026-11-29: realized_vol_5m view (migration 004, T14): log return of each 1-second bar to the previous bar of the same symbol (forward-fill semantics: a second without trade contributes nothing, the next return spans the gap), RV = sqrt(sum of squared returns over the window (t - 300 s, t]), as a SQL window RANGE '299 seconds' PRECEDING; n_returns and RV in basis points also exposed. streaming/check_rv.py recomputes it with pandas on one hour: hour 2026-11-01 02:00: BTCUSDT 3,132 seconds, ETHUSDT 1,662 seconds, max |db - pandas| 1.08e-18, same return counts; median RV 3.08 bp (BTCUSDT) and 6.02 bp (ETHUSDT).
 
 ## Sessions
 
@@ -156,6 +157,11 @@ Next: T24 (CPU, memory and consumer lag sampling in the harness).
 Done: bench/sampler.py (process-tree CPU and memory with psutil, docker stats stream, consumer lag from Kafka watermark offsets and the progress log, CSV time series, summary over the active window) wired into bench/run.py; psutil added to requirements.txt; 7 tests (74 in total).
 Blocked: nothing.
 Next: T25 (E1 saturation, with 2026-11-01 and the busy day 2026-08-21), T26 (E2 cores), T28 (E4).
+
+### 2026-11-29 — T14
+Done: realized_vol_5m view (migration 004) and its pandas check (streaming/check_rv.py), equal to 1e-18 on one hour of both symbols.
+Blocked: nothing.
+Next: shown on the dashboard (T21).
 
 ## Quick start (in progress)
 
