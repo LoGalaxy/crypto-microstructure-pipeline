@@ -238,14 +238,11 @@ Done: docstrings on every function and test, remaining French text of the early 
 Blocked: nothing.
 Next: T34 (README), T36 (pins, fresh-clone test, archive).
 
-## Quick start (in progress)
+### 2026-11-29 — T34
+Done: final README (summary, Mermaid architecture, technologies, data, quick start, exact experiment commands, key results with figures, tests, structure, limitations); the broken docs/GUIDE.md link is gone; the quick start of NOTES now points to the README.
+Blocked: license: to be decided by Louis (none added).
+Next: T36 (fresh-clone test, archive, tag).
 
-    docker compose -f infra/docker-compose.yml up -d
-    ./infra/create_topics.sh
-    python infra/kafka_smoke_test.py
-    ./infra/check_services.sh
-    ./streaming/run_local.sh streaming/kafka_console.py --topic smoke-test
+## Quick start
 
-Grafana: http://localhost:3000 (admin / admin)
-
-Stop everything: `docker compose -f infra/docker-compose.yml down`
+See README.md (quick start, experiment commands, results).
