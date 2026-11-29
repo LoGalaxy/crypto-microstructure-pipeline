@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Applique, dans l'ordre, tous les fichiers SQL de infra/sql/ à la base TimescaleDB.
+# Apply every SQL file of infra/sql/, in order, to the TimescaleDB database.
 set -euo pipefail
 
 for file in infra/sql/*.sql; do

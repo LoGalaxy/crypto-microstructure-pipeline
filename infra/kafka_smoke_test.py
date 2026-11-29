@@ -9,6 +9,7 @@ TOPIC = "smoke-test"
 
 
 def main() -> int:
+    """Produce one unique message, read it back with a new consumer group; 0 if found."""
     payload = f"smoke-{uuid.uuid4()}"
 
     producer = Producer({"bootstrap.servers": BOOTSTRAP})
@@ -17,7 +18,7 @@ def main() -> int:
 
     consumer = Consumer({
         "bootstrap.servers": BOOTSTRAP,
-        "group.id": f"smoke-{uuid.uuid4()}",   # nouveau groupe = relit depuis le début
+        "group.id": f"smoke-{uuid.uuid4()}",   # new group: reads the topic from the beginning
         "auto.offset.reset": "earliest",
     })
     consumer.subscribe([TOPIC])

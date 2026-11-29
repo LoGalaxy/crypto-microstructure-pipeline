@@ -4,11 +4,13 @@ from features import BAR_COLUMNS
 
 
 def test_table_columns_follow_bar_columns():
+    """Table columns are the bar columns plus batch_id; both window sizes exist."""
     assert TABLE_COLUMNS == BAR_COLUMNS + ["batch_id"]
     assert set(WINDOWS) == {"1s", "1m"}
 
 
 def test_build_upsert_sql():
+    """The upsert updates every non-key column and written_at, never the key."""
     sql = build_upsert_sql("bars_1s", ["window_start", "symbol", "open", "batch_id"])
 
     assert sql.startswith("INSERT INTO bars_1s (window_start, symbol, open, batch_id)")

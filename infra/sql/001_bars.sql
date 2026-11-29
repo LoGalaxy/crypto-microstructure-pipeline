@@ -1,4 +1,4 @@
--- Barres OHLCV d'une minute produites par le job de streaming.
+-- One-minute OHLCV bars written by the streaming job.
 CREATE TABLE IF NOT EXISTS bars_1m (
     window_start  TIMESTAMPTZ      NOT NULL,
     window_end    TIMESTAMPTZ      NOT NULL,
@@ -15,6 +15,6 @@ CREATE TABLE IF NOT EXISTS bars_1m (
     PRIMARY KEY (symbol, window_start)
 );
 
--- Transforme la table en hypertable, découpée en morceaux d'une journée.
+-- Turn the table into a hypertable with one-day chunks.
 SELECT create_hypertable('bars_1m', by_range('window_start', INTERVAL '1 day'),
                          if_not_exists => TRUE);

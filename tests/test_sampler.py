@@ -24,15 +24,19 @@ class FakeDocker:
     """Stands in for DockerStatsStream: fixed latest records."""
 
     def __init__(self, latest):
+        """Keep the canned docker stats values."""
         self.latest = latest
 
     def start(self):
+        """Nothing to start."""
         pass
 
     def stop(self):
+        """Nothing to stop."""
         pass
 
     def get(self, name):
+        """Latest values for one container, as the real stream returns them."""
         return dict(self.latest.get(name, {}))
 
 
@@ -126,6 +130,7 @@ def test_sampler_rows_lag_and_csv(tmp_path):
 def test_sampler_survives_kafka_errors(tmp_path):
     """If the offsets cannot be read (topic being re-created), the row has no lag."""
     def failing():
+        """Simulate a Kafka error while reading end offsets."""
         raise RuntimeError("broker unavailable")
     s = sampler.Sampler(tmp_path / "r.csv", os.getpid(), tmp_path / "none.jsonl",
                         {"1s": "bars_1s"}, failing, docker=FakeDocker({}))

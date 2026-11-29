@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Lance un job PySpark en local avec le connecteur Kafka.
-# Usage : ./streaming/run_local.sh <script.py> [arguments du script]
+# Run a PySpark job locally with the Kafka connector.
+# Usage: ./streaming/run_local.sh <script.py> [script arguments]
 set -euo pipefail
 
 SPARK_VERSION=$(python -c "import pyspark; print(pyspark.__version__)")

@@ -40,9 +40,9 @@ def test_inspect_csv_counts_every_trade_row(tmp_path, header):
     csv.write_text((HEADER if header else "") + ROWS)
     out = subprocess.run([str(ROOT / "ingest" / "inspect_csv.sh"), str(csv)], check=True,
                          capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
-    assert "Lignes de trades : 3" in out
-    assert f"En-tête : {'oui' if header else 'non'}" in out
+    assert "Trade rows: 3" in out
+    assert f"Header: {'yes' if header else 'no'}" in out
     assert "True: 2" in out and "False: 1" in out
-    assert "Moyenne : 1.67   Maximum : 3" in out          # (3 + 1 + 1) / 3 trades
-    assert "Premier trade (UTC) : 2026-11-01 00:00:00" in out
-    assert "Dernier trade (UTC) : 2026-11-01 23:59:58" in out
+    assert "Mean: 1.67   Max: 3" in out          # (3 + 1 + 1) / 3 trades
+    assert "First trade (UTC): 2026-11-01 00:00:00" in out
+    assert "Last trade (UTC): 2026-11-01 23:59:58" in out

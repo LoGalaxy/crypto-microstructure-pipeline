@@ -247,6 +247,7 @@ def summarize(rows: list[dict], labels, containers=CONTAINERS,
     out["max_sample_gap_s"] = max((b - a for a, b in zip(times, times[1:])), default=0) / 1e6
 
     def column(key):
+        """Values of one field over the kept samples (None where missing)."""
         return [r.get(key) for r in kept]
 
     for prefix in ("job", "producer"):

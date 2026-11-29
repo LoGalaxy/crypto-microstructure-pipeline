@@ -7,6 +7,7 @@ from features import ohlcv_bars, parse_trades
 
 
 def test_read_trades_filters_and_rederives_event_time(spark, tmp_path):
+    """Only the requested symbol and dates are read; event_time is rebuilt from time_us."""
     write_day(tmp_path, "BTCUSDT", "2026-11-01", [trade(100.0, T0_US + 5 * SECOND_US, 1)])
     write_day(tmp_path, "BTCUSDT", "2026-11-02", [trade(101.0, T0_US + DAY_US, 2)])
     write_day(tmp_path, "ETHUSDT", "2026-11-01", [trade(3000.0, T0_US + 7 * SECOND_US, 1)])
@@ -20,6 +21,7 @@ def test_read_trades_filters_and_rederives_event_time(spark, tmp_path):
 
 
 def test_batch_bars_equal_streaming_bars(spark, tmp_path):
+    """The batch job and the streaming feature code give the same bars on the same trades."""
     trades = [
         trade(100.0, T0_US + 1 * SECOND_US, 1, quantity=0.5),
         trade(102.0, T0_US + 1 * SECOND_US, 2, quantity=0.2, is_buyer_maker=True),   # same µs

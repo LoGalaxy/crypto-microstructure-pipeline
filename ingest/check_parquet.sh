@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Vérifie un jour converti : compare le CSV et le Parquet, affiche le schéma et quelques statistiques.
-# Usage : ./ingest/check_parquet.sh BTCUSDT 2026-11-01
+# Check a converted day: compare the CSV and the Parquet, print the schema and a few statistics.
+# Usage: ./ingest/check_parquet.sh BTCUSDT 2026-11-01
 set -euo pipefail
 
 SYMBOL="$1"
@@ -8,12 +8,12 @@ DAY="$2"
 CSV="data/raw/aggTrades/${SYMBOL}/${SYMBOL}-aggTrades-${DAY}.csv"
 PARQUET_DIR="data/parquet/aggTrades/symbol=${SYMBOL}/date=${DAY}"
 
-echo "== Tailles =="
-echo "CSV     : $(du -h "$CSV" | cut -f1)"
-echo "Parquet : $(du -h "$PARQUET_DIR" | tail -n 1 | cut -f1)"
+echo "== Sizes =="
+echo "CSV:     $(du -h "$CSV" | cut -f1)"
+echo "Parquet: $(du -h "$PARQUET_DIR" | tail -n 1 | cut -f1)"
 
 echo
-echo "== Lignes dans le CSV =="
+echo "== Lines in the CSV =="
 wc -l < "$CSV" | tr -d ' '
 
 python - "$SYMBOL" "$DAY" << 'EOF'
@@ -24,10 +24,10 @@ symbol, day = sys.argv[1], sys.argv[2]
 source = "read_parquet('data/parquet/aggTrades/**/*.parquet', hive_partitioning = true)"
 con = duckdb.connect()
 
-print("\n== Schéma lu par DuckDB ==")
+print("\n== Schema read by DuckDB ==")
 print(con.sql(f"DESCRIBE SELECT * FROM {source}"))
 
-print("== Statistiques du jour ==")
+print("== Day statistics ==")
 print(con.sql(f"""
     SELECT count(*)                         AS rows,
            min(event_time)                  AS first_trade,

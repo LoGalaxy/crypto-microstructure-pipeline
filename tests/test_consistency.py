@@ -22,6 +22,7 @@ def bars(*rows) -> pd.DataFrame:
 
 
 def test_parse_duration_us():
+    """Spark-style durations are converted to microseconds; bad input is refused."""
     assert parse_duration_us("10 seconds") == 10_000_000
     assert parse_duration_us("1 minute") == 60_000_000
     assert parse_duration_us("500 milliseconds") == 500_000
@@ -30,6 +31,7 @@ def test_parse_duration_us():
 
 
 def test_identical_bars_match():
+    """Identical bar sets: everything matched, no example rows."""
     counts, examples = compare(bars((0, {}), (1, {})), bars((0, {}), (1, {})), 1e-9, None)
 
     assert (counts["matched"], counts["differing"], counts["extra"]) == (2, 0, 0)
@@ -37,6 +39,7 @@ def test_identical_bars_match():
 
 
 def test_float_tolerance_and_exact_columns():
+    """Float columns use a relative tolerance, count columns must be exact."""
     reference = bars((0, {}), (1, {}), (2, {}))
     test = bars((0, {"volume": 2.0 * (1 + 1e-12)}),          # within 1e-9: match
                 (1, {"vwap": 100.25 * (1 + 1e-6)}),          # outside: differs
@@ -48,6 +51,7 @@ def test_float_tolerance_and_exact_columns():
 
 
 def test_near_zero_ofi_uses_scaled_tolerance():
+    """OFI and signed volume near 0 are compared with a tolerance scaled to the bar."""
     # buy ~ sell: ofi and signed_volume near 0, a 1e-15 absolute difference is rounding
     reference = bars((0, {"signed_volume": 1e-16, "ofi": 5e-17}))
     test = bars((0, {"signed_volume": 2e-15, "ofi": 1e-15}))
@@ -57,6 +61,7 @@ def test_near_zero_ofi_uses_scaled_tolerance():
 
 
 def test_missing_windows_expected_only_after_final_watermark():
+    """A missing window is expected only if it ends after the final watermark."""
     reference = bars((0, {}), (1, {}), (2, {}), (3, {}))
     test = bars((0, {}), (2, {}))                    # window 1 lost, window 3 not emitted
     final_watermark = 3 * MIN_US + 30_000_000        # 00:03:30 < end of window 3 (00:04)
@@ -68,6 +73,7 @@ def test_missing_windows_expected_only_after_final_watermark():
 
 
 def test_extra_windows_are_unexpected():
+    """A window present only in the tested source is reported as extra."""
     counts, examples = compare(bars((0, {}), (5, {})), bars((0, {})), 1e-9, None)
 
     assert counts["extra"] == 1

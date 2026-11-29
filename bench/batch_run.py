@@ -103,6 +103,7 @@ def run_measured(command: list[str], log: Path) -> tuple[int, float | None]:
         done = threading.Event()
 
         def sample():
+            """Record the peak RSS of the process tree every 0.2 s until done is set."""
             while not done.is_set():
                 _, rss, _ = tree.sample()
                 if rss is not None:

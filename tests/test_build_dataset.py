@@ -29,6 +29,7 @@ def make_zip(raw_dir, symbol="BTCUSDT", day="2026-11-01"):
 
 
 def test_build_day_converts_deletes_raw_and_resumes(tmp_path, monkeypatch):
+    """A day is converted, its raw files deleted, and skipped when run again."""
     raw, out = tmp_path / "raw", tmp_path / "parquet"
     folder = make_zip(raw)
     monkeypatch.setattr(build_dataset, "download_file", lambda url, dest, session: dest)
@@ -47,6 +48,7 @@ def test_build_day_converts_deletes_raw_and_resumes(tmp_path, monkeypatch):
 
 
 def test_manifest_appends_with_header(tmp_path):
+    """The manifest gets its header once and one row per day."""
     path = tmp_path / "manifest.csv"
     for day in ("2026-11-01", "2026-11-02"):
         build_dataset.append_manifest(path, {"symbol": "BTCUSDT", "date": day, "rows": 1,

@@ -22,6 +22,7 @@ def bars_for(spark, messages: list[str], window: str = "1 minute") -> list[dict]
 # ---------------------------------------------------------------------------
 
 def test_parse_trades_types_and_time(spark):
+    """Parsed price is a float and event_time comes from microseconds."""
     time_us = T0_US + 447_286                       # 00:00:00.447286 UTC
     trades = parse_trades(raw_df(spark, [make_message(price=77582.02, time_us=time_us, agg_id=1)]))
 
@@ -34,6 +35,7 @@ def test_parse_trades_types_and_time(spark):
 
 
 def test_parse_trades_drops_malformed(spark):
+    """Non-JSON messages and messages without time_us are dropped."""
     messages = [
         "not json",
         '{"symbol": "BTCUSDT"}',                    # valid JSON but no time_us
@@ -45,6 +47,7 @@ def test_parse_trades_drops_malformed(spark):
 
 
 def test_contract_with_replay_producer(spark):
+    """A message built by the replay producer is parsed into the same values."""
     trade = {
         "agg_trade_id": 4103800764,
         "price": 77582.02,
@@ -69,6 +72,7 @@ def test_contract_with_replay_producer(spark):
 # ---------------------------------------------------------------------------
 
 def test_open_close_follow_event_time(spark):
+    """Open and close follow event time, not arrival order."""
     # Four trades in the same minute, deliberately written out of time order
     messages = [
         make_message(price=101.0, time_us=T0_US + 50 * SECOND_US, agg_id=4),
@@ -89,6 +93,7 @@ def test_open_close_follow_event_time(spark):
 
 
 def test_same_microsecond_tie_break(spark):
+    """Trades in the same microsecond: open and close follow agg_trade_id."""
     same_time = T0_US + 5 * SECOND_US
     messages = [
         make_message(price=200.0, time_us=same_time, agg_id=2),
@@ -103,6 +108,7 @@ def test_same_microsecond_tie_break(spark):
 
 
 def test_window_boundaries(spark):
+    """A 1-minute window includes its start and excludes its end."""
     messages = [
         make_message(price=100.0, time_us=T0_US + 60 * SECOND_US - 1, agg_id=1),  # 00:00:59.999999
         make_message(price=101.0, time_us=T0_US + 60 * SECOND_US, agg_id=2),      # 00:01:00.000000
@@ -118,6 +124,7 @@ def test_window_boundaries(spark):
 
 
 def test_volume_and_counts(spark):
+    """Volume, aggTrade count and individual trade count of a bar."""
     messages = [
         make_message(price=100.0, time_us=T0_US + 1 * SECOND_US, agg_id=1, quantity=0.1, n_trades=1),
         make_message(price=100.0, time_us=T0_US + 2 * SECOND_US, agg_id=2, quantity=0.2, n_trades=3),
@@ -132,6 +139,7 @@ def test_volume_and_counts(spark):
 
 
 def test_symbols_are_separated(spark):
+    """Each symbol gets its own bar for the same minute."""
     messages = [
         make_message(price=77000.0, time_us=T0_US + 1 * SECOND_US, agg_id=1, symbol="BTCUSDT"),
         make_message(price=3000.0,  time_us=T0_US + 2 * SECOND_US, agg_id=1, symbol="ETHUSDT"),
@@ -148,6 +156,7 @@ def test_symbols_are_separated(spark):
 # ---------------------------------------------------------------------------
 
 def test_signed_quantity(spark):
+    """Seller-initiated trades (buyer is maker) count negative, buyer-initiated positive."""
     messages = [
         make_message(price=100.0, time_us=T0_US, agg_id=1, quantity=2.0, is_buyer_maker=True),   # aggressive sell
         make_message(price=100.0, time_us=T0_US, agg_id=2, quantity=2.0, is_buyer_maker=False),  # aggressive buy
@@ -165,12 +174,14 @@ def test_signed_quantity(spark):
 # ---------------------------------------------------------------------------
 
 def test_bar_columns_order(spark):
+    """ohlcv_bars returns exactly BAR_COLUMNS, in that order."""
     trades = parse_trades(raw_df(spark, [make_message(price=100.0, time_us=T0_US, agg_id=1)]))
 
     assert ohlcv_bars(trades, "1 minute").columns == BAR_COLUMNS
 
 
 def test_vwap_and_quote_volume(spark):
+    """VWAP is quote volume over volume, not the plain mean price."""
     messages = [
         make_message(price=100.0, time_us=T0_US + 1 * SECOND_US, agg_id=1, quantity=1.0),
         make_message(price=110.0, time_us=T0_US + 2 * SECOND_US, agg_id=2, quantity=3.0),
@@ -182,6 +193,7 @@ def test_vwap_and_quote_volume(spark):
 
 
 def test_buy_sell_volume_and_ofi(spark):
+    """Buy and sell volume by aggressor side, and OFI = (buy - sell) / volume."""
     messages = [
         make_message(price=100.0, time_us=T0_US + 1 * SECOND_US, agg_id=1, quantity=0.5,
                      is_buyer_maker=False),                  # aggressive buy
@@ -199,6 +211,7 @@ def test_buy_sell_volume_and_ofi(spark):
 
 
 def test_ofi_bounds(spark):
+    """OFI is -1 for only sells, +1 for only buys, and within [-1, 1] otherwise."""
     only_sells = [make_message(price=100.0, time_us=T0_US + i * SECOND_US, agg_id=i,
                                quantity=0.1 * i, is_buyer_maker=True) for i in range(1, 4)]
     only_buys = [make_message(price=100.0, time_us=T0_US + 60 * SECOND_US + i * SECOND_US,
@@ -214,6 +227,7 @@ def test_ofi_bounds(spark):
 
 
 def test_one_second_boundaries(spark):
+    """1-second windows split exactly on the second."""
     messages = [
         make_message(price=100.0, time_us=T0_US + SECOND_US - 1, agg_id=1),   # 00:00:00.999999
         make_message(price=101.0, time_us=T0_US + SECOND_US, agg_id=2),       # 00:00:01.000000
@@ -228,6 +242,7 @@ def test_one_second_boundaries(spark):
 
 
 def test_max_t_produce(spark):
+    """max_t_produce is the latest producer timestamp of the bar, null when absent."""
     with_produce = [
         make_message(price=100.0, time_us=T0_US + 1 * SECOND_US, agg_id=1, t_produce=5_000),
         make_message(price=100.0, time_us=T0_US + 2 * SECOND_US, agg_id=2, t_produce=9_000),

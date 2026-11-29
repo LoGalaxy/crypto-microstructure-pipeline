@@ -21,6 +21,7 @@ def duckdb_bars(con, root, symbols, label) -> list[dict]:
 
 
 def test_duckdb_struct_key_orders_by_time_then_id():
+    """DuckDB compares the {t, id} struct by time first, then by trade id."""
     # Same microsecond: agg_trade_id decides. Earlier time wins even with a larger id.
     con = connect(threads=1)
     row = con.execute("""
@@ -31,6 +32,7 @@ def test_duckdb_struct_key_orders_by_time_then_id():
 
 
 def test_same_microsecond_tie_break(tmp_path):
+    """Trades in the same microsecond: open and close follow agg_trade_id."""
     same = T0_US + 5 * SECOND_US
     write_day(tmp_path, "BTCUSDT", "2026-11-01",
               [trade(200.0, same, 2), trade(100.0, same, 1), trade(150.0, same, 3)])
@@ -40,6 +42,7 @@ def test_same_microsecond_tie_break(tmp_path):
 
 
 def test_duckdb_bars_equal_spark_bars(spark, tmp_path):
+    """DuckDB and Spark batch bars are equal (1 s and 1 min, two symbols)."""
     trades = [
         trade(100.0, T0_US + 1 * SECOND_US, 1, quantity=0.5),
         trade(102.0, T0_US + 1 * SECOND_US, 2, quantity=0.2, is_buyer_maker=True),
@@ -67,6 +70,7 @@ def test_duckdb_bars_equal_spark_bars(spark, tmp_path):
 
 
 def test_write_bars_layout_and_overwrite(tmp_path):
+    """Output is window=/symbol= folders; the written symbol is replaced, others are kept."""
     source = tmp_path / "trades"
     write_day(source, "BTCUSDT", "2026-11-01", [trade(100.0, T0_US, 1)])
     out = tmp_path / "out" / "window=1m"

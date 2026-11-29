@@ -1,58 +1,58 @@
 #!/usr/bin/env bash
-# Inspecte un CSV aggTrades de Binance : en-tête, taille, unité de temps, répartition achat/vente.
-# Les fichiers Binance n'ont pas d'en-tête : seules les lignes dont la 1re colonne est numérique
-# sont comptées (un éventuel en-tête est ignoré). Fonctionne sous macOS et Linux.
-# Usage : ./ingest/inspect_csv.sh data/raw/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2026-11-01.csv
+# Inspect a Binance aggTrades CSV: header, size, time unit, buy/sell split.
+# Binance files have no header: only rows whose first column is numeric are counted
+# (a header, if any, is ignored). Works on macOS and Linux.
+# Usage: ./ingest/inspect_csv.sh data/raw/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2026-11-01.csv
 set -euo pipefail
 
 CSV="$1"
 
-utc_date() {   # $1 = secondes epoch -> date UTC (GNU date sous Linux, BSD date sous macOS)
+utc_date() {   # $1 = epoch seconds -> UTC date (GNU date on Linux, BSD date on macOS)
   date -u -d "@$1" '+%Y-%m-%d %H:%M:%S' 2> /dev/null || date -u -r "$1" '+%Y-%m-%d %H:%M:%S'
 }
 
 FIRST_ROW=$(awk -F',' '$1 ~ /^[0-9]+$/ { print; exit }' "$CSV")
 
-echo "== Fichier =="
-ls -lh "$CSV" | awk '{print "Taille : " $5}'
-echo "Lignes : $(wc -l < "$CSV" | tr -d ' ')"
-echo "Lignes de trades : $(awk -F',' '$1 ~ /^[0-9]+$/ { n++ } END { print n + 0 }' "$CSV")"
+echo "== File =="
+ls -lh "$CSV" | awk '{print "Size: " $5}'
+echo "Lines: $(wc -l < "$CSV" | tr -d ' ')"
+echo "Trade rows: $(awk -F',' '$1 ~ /^[0-9]+$/ { n++ } END { print n + 0 }' "$CSV")"
 if head -n 1 "$CSV" | awk -F',' '$1 !~ /^[0-9]+$/ { found = 1 } END { exit !found }'; then
-  echo "En-tête : oui"
+  echo "Header: yes"
 else
-  echo "En-tête : non"
+  echo "Header: no"
 fi
 
 echo
-echo "== 3 premières lignes =="
+echo "== First 3 lines =="
 head -n 3 "$CSV"
 
 echo
-echo "== 2 dernières lignes =="
+echo "== Last 2 lines =="
 tail -n 2 "$CSV"
 
 echo
-echo "== Unité de l'horodatage (colonne 6) =="
+echo "== Timestamp unit (column 6) =="
 TS_DIGITS=$(echo "$FIRST_ROW" | awk -F',' '{print length($6)}')
-echo "Nombre de chiffres : $TS_DIGITS"
+echo "Digits: $TS_DIGITS"
 case "$TS_DIGITS" in
-  13) echo "=> millisecondes" ; DIVISOR=1000 ;;
-  16) echo "=> microsecondes" ; DIVISOR=1000000 ;;
-  *)  echo "=> unité inattendue, à examiner" ; DIVISOR=0 ;;
+  13) echo "=> milliseconds" ; DIVISOR=1000 ;;
+  16) echo "=> microseconds" ; DIVISOR=1000000 ;;
+  *)  echo "=> unexpected unit, to check" ; DIVISOR=0 ;;
 esac
 
 if [ "$DIVISOR" -ne 0 ]; then
   FIRST_TS=$(echo "$FIRST_ROW" | awk -F',' '{print $6}')
   LAST_TS=$(tail -n 1 "$CSV" | awk -F',' '{print $6}')
-  echo "Premier trade (UTC) : $(utc_date $((FIRST_TS / DIVISOR)))"
-  echo "Dernier trade (UTC) : $(utc_date $((LAST_TS / DIVISOR)))"
+  echo "First trade (UTC): $(utc_date $((FIRST_TS / DIVISOR)))"
+  echo "Last trade (UTC): $(utc_date $((LAST_TS / DIVISOR)))"
 fi
 
 echo
-echo "== Répartition de is_buyer_maker (colonne 7) =="
+echo "== is_buyer_maker split (column 7) =="
 awk -F',' '$1 ~ /^[0-9]+$/ { count[$7]++ } END { for (v in count) print v ": " count[v] }' "$CSV"
 
 echo
-echo "== Trades individuels regroupés par ligne (colonnes 4 et 5) =="
+echo "== Individual trades per row (columns 4 and 5) =="
 awk -F',' '$1 ~ /^[0-9]+$/ { rows++; n = $5 - $4 + 1; total += n; if (n > max) max = n }
-           END { printf "Moyenne : %.2f   Maximum : %d\n", total / rows, max }' "$CSV"
+           END { printf "Mean: %.2f   Max: %d\n", total / rows, max }' "$CSV"
