@@ -108,6 +108,9 @@ under "Decisions and findings".
 - 2026-11-29: E2 decision: 8 shuffle partitions for every core count (the stateful stage can always use up to 8 tasks), so the only variable is local[N]. 8 symbols of 2026-11-01 (1,155,493 trades) at max speed, 8 topic partitions, trigger 1 s, 500,000 offsets: the producer finishes before the first batch, so every run is a backlog drain.
 - 2026-11-29: E2 (cores, 3 repetitions, means): 1 s query 38,733 / 47,799 / 53,286 / 50,490 rows/s and 1 min query 53,583 / 97,588 / 124,905 / 115,610 rows/s for 1 / 2 / 4 / 8 cores; p50 latency (1 s bars) 22.7 / 14.4 / 12.7 / 12.7 s. Speed-up 1 to 4 cores: 1.38x (1 s query), 2.33x (1 min query); no gain from 4 to 8. Likely reasons, not separated by this experiment: the M3 has 4 performance and 4 efficiency cores; Kafka, TimescaleDB (Docker VM) and the producer run on the same cores; the 1 s query writes 315,139 bars per run, collected to the driver and upserted by one psycopg2 connection (foreachBatch), which does not scale with cores; the symbol skew (BTCUSDT 35 % of the trades) limits the parallelism of the stateful stage.
 - 2026-11-29: E2b (topic partitions 1 / 2 / 4 / 8, 8 cores, 3 repetitions, means): 1 s query 56,196 / 58,968 / 54,897 / 63,460 rows/s, 1 min query 111,645 / 127,379 / 122,183 / 133,705 rows/s, p50 latency 14.3 / 13.1 / 12.9 / 11.0 s. With 8 partitions only 5 receive data (key = symbol hash of the 8 symbols). On one machine the number of Kafka partitions is not the bottleneck: the differences are of the order of the run-to-run spread.
+- 2026-11-29: E3 design: busy day 2026-08-21, first 10 minutes, x10, 4 partitions, 500,000 offsets; 10 % of the trades (seeded) are sent up to 20 s of event time late (uniform delay), which reorders them in Kafka; grid trigger {1 s, 5 s} x watermark {0, 2, 10, 30 s}, 3 repetitions. Completeness is measured on the trades before the cutoff (last event - 60 s rounded down to the minute: 18,256 trades, identical in every run), lost share = 1 - trades in the bars ending at or before the cutoff / trades sent before it.
+- 2026-11-29: E3 results (means of 3): trigger 1 s: lost share of bars_1s 2.51 % (watermark 0 s), 1.48 % (2 s), 0 (10 s), 0 (30 s); bars_1m 0.11 %, 0.03 %, 0, 0; p50 latency of bars_1s 1.39 / 1.57 / 2.23 / 4.19 s. Trigger 5 s: no loss at any watermark; p50 latency 7.11 / 7.32 / 8.13 / 10.11 s. A watermark of W seconds costs about W / 10 s of wall time at x10 (30 s watermark: +2.8 s).
+- 2026-11-29: E3 reading: the tolerance to late data is not the watermark alone. Late rows are filtered against the watermark of the previous micro-batch (2026-11-23), so a trade survives if its delay is below the watermark plus the event time covered by one batch (trigger x replay speed: 10 s at 1 s / x10, 50 s at 5 s / x10). With delays uniform on [0, 20 s] and a batch boundary uniformly placed, this back-of-the-envelope model predicts 2.5 % lost (watermark 0) and 1.6 % (2 s) for the 1 s trigger and 0 elsewhere, close to the measured 2.51 % and 1.48 %. 1-minute bars lose far less: a late trade is lost only if its whole minute has already been closed. In a live system (x1) one batch covers only the trigger interval, so the watermark must cover the expected disorder by itself.
 
 ## Sessions
 
@@ -191,6 +194,11 @@ Next: T26b.
 Done: E2b, 1 / 2 / 4 / 8 topic partitions on 8 cores, 3 repetitions (results/e2b_partitions.csv, figure e2b_partitions). No measurable effect on one machine; only 5 of 8 partitions receive data.
 Blocked: nothing.
 Next: T27.
+
+### 2026-11-29 — T27
+Done: E3, trigger {1 s, 5 s} x watermark {0, 2, 10, 30 s} with 10 % of the trades up to 20 s late, 3 repetitions (results/e3_watermark.csv, figure e3_watermark). Loss from 2.51 % (1 s trigger, no watermark) to 0 (10 s watermark), explained by the previous-batch watermark rule.
+Blocked: nothing.
+Next: T28.
 
 ## Quick start (in progress)
 
