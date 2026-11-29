@@ -114,6 +114,7 @@ under "Decisions and findings".
 - 2026-11-29: E4 method: bench/batch_run.py reads every input file once before the runs (warm OS cache), then for each repetition runs 1, 7, 31 and 93 days with Spark (batch/bars_batch.py, local[8], driver memory 4 GB) then DuckDB (batch/bars_duckdb.py, 8 threads), both window sizes, each engine writing to its own folder (data/derived/e4/<engine>). Peak memory = RSS of the process tree (JVM + Python for Spark) sampled every 0.2 s. The Docker stack was stopped at the start of E4 to free memory (during the cache warm-up or the first 1-day runs).
 - 2026-11-29: E4 results (3 repetitions, means; BTCUSDT + ETHUSDT ending 2026-11-01): 1 day (650,656 trades, 9.7 MB): Spark 8.72 s total / 6.98 s compute, DuckDB 0.47 / 0.21 s; 7 days (10.6 M trades, 130 MB): Spark 16.66 / 15.30 s, DuckDB 1.38 / 1.01 s; 31 days (43.9 M, 529 MB): Spark 41.11 / 38.86 s, DuckDB 3.32 / 3.15 s; 93 days (138.6 M, 1.66 GB): Spark 118.92 / 116.61 s, DuckDB 13.68 / 13.51 s. Spark start-up 1.4-2.3 s. Peak RSS Spark 1,152 / 2,115 / 2,330 / 2,672 MiB, DuckDB 85 / 765 / 2,361 / 2,638 MiB. Both engines produce the same bar counts at every size (93 days: 12,642,864 one-second and 267,840 one-minute bars). 24 runs, all ok, all at commit 932aa14.
 - 2026-11-29: E4 reading: DuckDB is faster at every size; the ratio of total times falls from 18.6x (1 day) to 12.1x (7 days), 12.4x (31 days) and 8.7x (93 days) as Spark's fixed costs (JVM, planning, task scheduling) are amortised, but there is no crossover up to 3 months on one machine: 138.6 M trades in 13.5 s of compute is about 10 M trades/s for DuckDB against 1.2 M trades/s for Spark. Spark's advantage, distributing over several machines, is not tested here.
+- 2026-11-29: Signal dataset (T30): 1-minute batch bars of BTCUSDT and ETHUSDT 2026-08-01 to 2026-11-01 (batch/bars_batch.py, local[8], 1m only: 267,840 bars, 59.1 s); 133,920 minutes per symbol (93 full days, no missing minute), 133,919 with a next-minute return. The look-ahead check (check_no_lookahead) passes on the full dataset.
 
 ## Sessions
 
@@ -212,6 +213,11 @@ Next: T30-T32 (signal study).
 Done: every figure drawn from the summary CSVs by analysis/plot_experiments.py (PNG and PDF in results/figures, byte-identical when redrawn); saturated E1 latencies shown as median and min-max range.
 Blocked: nothing.
 Next: nothing.
+
+### 2026-11-29 — T30
+Done: 3 months of 1-minute batch bars for BTCUSDT and ETHUSDT and the signal dataset built from them (data/derived/signal, not committed); look-ahead check passes.
+Blocked: nothing.
+Next: T31.
 
 ## Quick start (in progress)
 
