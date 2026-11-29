@@ -208,6 +208,11 @@ Done: E4, Spark batch vs DuckDB on 1, 7, 31 and 93 days, 3 repetitions (results/
 Blocked: nothing.
 Next: T30-T32 (signal study).
 
+### 2026-11-29 — T29
+Done: every figure drawn from the summary CSVs by analysis/plot_experiments.py (PNG and PDF in results/figures, byte-identical when redrawn); saturated E1 latencies shown as median and min-max range.
+Blocked: nothing.
+Next: nothing.
+
 ## Quick start (in progress)
 
     docker compose -f infra/docker-compose.yml up -d
