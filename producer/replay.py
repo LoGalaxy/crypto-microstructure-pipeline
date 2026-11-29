@@ -1,4 +1,4 @@
-"""Replay historical aggTrades from Parquet into Kafka (v1: maximum speed)."""
+"""Replay historical aggTrades from Parquet into Kafka, paced on event time at a chosen speed."""
 import argparse
 import json
 import time
@@ -26,7 +26,7 @@ def parse_speed(text: str) -> float | None:
         return float(text)
 
 def parse_args() -> argparse.Namespace:
-    """Options: --symbol, --start, --end (one or more,required), --speed (default 'max'),
+    """Options: --symbols (one or more), --start, --end (required), --speed (default 'max'),
     --minutes (optional float), --parquet (default data/parquet/aggTrades),
     --bootstrap (default localhost:9092), --topic (default trades),
     --limit (optional int: send only the first N trades, for quick tests),
