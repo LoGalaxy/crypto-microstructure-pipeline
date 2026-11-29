@@ -99,6 +99,8 @@ under "Decisions and findings".
 - 2026-11-23: Lag = Kafka end offsets - end offsets of the query's last completed batch, summed over partitions. Means and peaks in the summary row are taken over the active part of a run (producer start to the end of the last batch with input), not the idle wait at the end.
 - 2026-11-23: Sampler check (logs/bench_smoke, not results; default config 50,000 / 5 s): BTCUSDT + ETHUSDT 30 min at x60: max lag 2,607, job CPU mean 54 %; BTCUSDT full day at max speed: max lag 408,526 (the producer finishes in about 1.3 s, before the first batch ends), lag back to 0 at the end, job CPU mean 68 % (peak 302 %), JVM + driver RSS peak 739 MiB, kafka peak 37 % CPU / 1,156 MiB, timescaledb peak 42 % CPU. Low CPU at max speed is the configuration cap (50,000 offsets per 5 s trigger), which E1 lifts.
 - 2026-11-29: realized_vol_5m view (migration 004, T14): log return of each 1-second bar to the previous bar of the same symbol (forward-fill semantics: a second without trade contributes nothing, the next return spans the gap), RV = sqrt(sum of squared returns over the window (t - 300 s, t]), as a SQL window RANGE '299 seconds' PRECEDING; n_returns and RV in basis points also exposed. streaming/check_rv.py recomputes it with pandas on one hour: hour 2026-11-01 02:00: BTCUSDT 3,132 seconds, ETHUSDT 1,662 seconds, max |db - pandas| 1.08e-18, same return counts; median RV 3.08 bp (BTCUSDT) and 6.02 bp (ETHUSDT).
+- 2026-11-12 (corrected 2026-11-29): the dashboard was not provisioned from the repository: Grafana reads dashboard providers from provisioning/dashboards, the repository had provisioning/dashboard, so only the data source was provisioned and the dashboard seen in Grafana had been imported by hand. The folder is renamed; Grafana now loads infra/grafana/dashboards/market_pipeline.json at start-up (checked through the Grafana API: every panel returns data).
+- 2026-11-29: Dashboard extended (T21) to 9 panels: OHLC, trades per minute, pipeline stats, VWAP, OFI, 1-second activity, 5-minute realized volatility, bar latency p50/p95, micro-batch duration (last hour); symbol variable; 2 s refresh option.
 
 ## Sessions
 
@@ -162,6 +164,11 @@ Next: T25 (E1 saturation, with 2026-11-01 and the busy day 2026-08-21), T26 (E2 
 Done: realized_vol_5m view (migration 004) and its pandas check (streaming/check_rv.py), equal to 1e-18 on one hour of both symbols.
 Blocked: nothing.
 Next: shown on the dashboard (T21).
+
+### 2026-11-29 — T21
+Done: dashboard extended to 9 panels and actually provisioned from the repository (provisioning folder renamed); the 2026-11-12 entry is corrected.
+Blocked: nothing.
+Next: nothing on the dashboard.
 
 ## Quick start (in progress)
 
