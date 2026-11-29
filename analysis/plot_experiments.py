@@ -67,6 +67,19 @@ def agg(frame: pd.DataFrame, keys: list[str], columns: list[str]) -> pd.DataFram
     return out.join(grouped.size().rename("n")).reset_index()
 
 
+def spread(frame: pd.DataFrame, keys: list[str], columns: list[str]) -> pd.DataFrame:
+    """Median, minimum and maximum per configuration: for quantities whose repetitions
+    differ by more than their mean (saturated runs), where mean +- std would go below 0."""
+    grouped = frame.groupby(keys, sort=True)[columns]
+    out = grouped.median().join(grouped.min(), rsuffix="_lo").join(grouped.max(), rsuffix="_hi")
+    return out.join(grouped.size().rename("n")).reset_index()
+
+
+def range_err(d: pd.DataFrame, column: str) -> list:
+    """Asymmetric error bars from the median to the minimum and the maximum."""
+    return [d[column] - d[f"{column}_lo"], d[f"{column}_hi"] - d[column]]
+
+
 def pipeline_rate(frame: pd.DataFrame) -> pd.Series:
     """Rows per second of the slowest query of a run (both queries read every message)."""
     rates = [c for c in frame.columns if c.endswith("_rate_rows_s")]
@@ -84,6 +97,7 @@ def plot_e1(frame: pd.DataFrame, out: Path) -> None:
     cols = ["offered", "rate", "lat50_1m", "lat95_1m", "lat50_1s", "lat95_1s", "lag"]
     by_speed = agg(lifted, ["start", "speed"], cols).sort_values(["start", "offered"])
     by_orig = agg(original, ["start"], cols)
+    ranges = spread(lifted, ["start", "speed"], cols).sort_values(["start", "offered"])
     days = [d for d in DAY_LABELS if d in set(by_speed["start"])]
 
     fig, ax = plt.subplots()
@@ -106,26 +120,28 @@ def plot_e1(frame: pd.DataFrame, out: Path) -> None:
     for ax, (label, p50, p95) in zip(axes, [("1-second bars", "lat50_1s", "lat95_1s"),
                                             ("1-minute bars", "lat50_1m", "lat95_1m")]):
         for i, day in enumerate(days):
-            d = by_speed[by_speed["start"] == day]
-            ax.errorbar(d["offered"], d[p50], yerr=d[f"{p50}_std"], color=COLORS[i],
+            d = ranges[ranges["start"] == day]
+            ax.errorbar(d["offered"], d[p50], yerr=range_err(d, p50), color=COLORS[i],
                         marker=MARKERS[i], label=f"{day} p50")
-            ax.errorbar(d["offered"], d[p95], yerr=d[f"{p95}_std"], color=COLORS[i],
+            ax.errorbar(d["offered"], d[p95], yerr=range_err(d, p95), color=COLORS[i],
                         marker=MARKERS[i], ls="--", mfc="white", label=f"{day} p95")
         ax.set(xscale="log", yscale="log", title=label,
                xlabel="Offered load (messages/s)")
     axes[0].set_ylabel("Bar latency: written - last trade produced (s)")
-    axes[1].legend(fontsize=8)
+    axes[1].legend(fontsize=8, title="median of the repetitions,\nbars: min to max",
+                   title_fontsize=7.5)
     fig.suptitle("E1: end-to-end bar latency (trigger 1 s, cap 500k)", fontweight="bold")
     save(fig, out, "e1_latency")
 
     fig, ax = plt.subplots()
     for i, day in enumerate(days):
-        d = by_speed[by_speed["start"] == day]
-        ax.errorbar(d["offered"], d["lag"], yerr=d["lag_std"], color=COLORS[i],
+        d = ranges[ranges["start"] == day]
+        ax.errorbar(d["offered"], d["lag"], yerr=range_err(d, "lag"), color=COLORS[i],
                     marker=MARKERS[i], label=DAY_LABELS[day])
     ax.set(xscale="log", yscale="log", xlabel="Offered load (messages/s)",
            ylabel="Peak consumer lag (messages)", title="E1: peak consumer lag")
-    ax.legend(fontsize=8)
+    ax.legend(fontsize=8, title="median of the repetitions, bars: min to max",
+              title_fontsize=7.5)
     save(fig, out, "e1_lag")
 
 
@@ -140,7 +156,7 @@ def plot_scaling(frame: pd.DataFrame, out: Path, key: str, name: str, xlabel: st
     axes[0].errorbar(d[key], d["rate"], yerr=d["rate_std"], color=COLORS[0], marker=MARKERS[0])
     axes[0].set(xlabel=xlabel, ylabel="Processing rate (rows/s, slowest query)",
                 title="Processing rate", ylim=(0, None))
-    if "kafka_partitions_with_data" in d:
+    if key == "partitions":   # with key = symbol, not every partition receives data
         for x, y, used in zip(d[key], d["rate"], d["kafka_partitions_with_data"]):
             axes[0].annotate(f"{used:.0f} with data", (x, y), textcoords="offset points",
                              xytext=(0, 8), ha="center", fontsize=8, color=MUTED)
@@ -152,25 +168,27 @@ def plot_scaling(frame: pd.DataFrame, out: Path, key: str, name: str, xlabel: st
     axes[1].legend(fontsize=8)
     for ax in axes:
         ax.set_xticks(d[key])
+        ax.set_xlim(0, d[key].max() + 1)
     fig.suptitle(title, fontweight="bold")
     save(fig, out, name)
 
 
 def plot_e3(frame: pd.DataFrame, out: Path) -> None:
-    """Latency against the share of trades lost to the watermark, per trigger."""
-    frame = frame.assign(lat=frame["1m_lat_p50_ms"] / 1e3, lat95=frame["1m_lat_p95_ms"] / 1e3,
-                         lost=100 * (1 - frame["1s_trades_in_bars"] / frame["producer_sent"]))
+    """Latency of the 1-second bars against their share of trades lost to the watermark
+    (trades before the completeness cutoff, see bench/run.py), per trigger."""
+    frame = frame.assign(lat=frame["1s_lat_p50_ms"] / 1e3, lat95=frame["1s_lat_p95_ms"] / 1e3,
+                         lost=100 * frame["1s_lost_share"])
     d = agg(frame, ["trigger", "watermark"], ["lat", "lat95", "lost"])
     fig, ax = plt.subplots()
     for i, (trigger, part) in enumerate(d.groupby("trigger", sort=True)):
         part = part.assign(w=part["watermark"].str.split().str[0].astype(float)).sort_values("w")
         ax.errorbar(part["lost"], part["lat"], xerr=part["lost_std"], yerr=part["lat_std"],
                     color=COLORS[i], marker=MARKERS[i], label=f"trigger {trigger}, p50")
-        for _, r in part.iterrows():
-            ax.annotate(f"wm {r['watermark']}", (r["lost"], r["lat"]), textcoords="offset points",
-                        xytext=(6, 4), fontsize=7.5, color=MUTED)
-    ax.set(xlabel="Trades missing from the 1-second bars (% of sent)",
-           ylabel="1-minute bar latency p50 (s)",
+        for k, (_, r) in enumerate(part.iterrows()):   # first label below: 0 s and 2 s are close
+            ax.annotate(f"wm {r['w']:g} s", (r["lost"], r["lat"]), textcoords="offset points",
+                        xytext=(6, -11 if k == 0 else 4), fontsize=7.5, color=MUTED)
+    ax.set(xlabel="Trades missing from the 1-second bars (% of those before the cutoff)",
+           ylabel="1-second bar latency p50 (s)", ylim=(0, None),
            title="E3: freshness against completeness")
     ax.legend(fontsize=8)
     save(fig, out, "e3_watermark")
@@ -247,7 +265,7 @@ def main() -> None:
         plot_e1(frame, out)
     if (frame := read(args.results / "e2_cores.csv")) is not None:
         plot_scaling(frame, out, "cores", "e2_cores", "Spark cores (local[N])",
-                     "E2: scaling with Spark cores (8 symbols, 8 partitions, max speed)")
+                     "E2: scaling with Spark cores (8 symbols, 8 partitions of which 5 with data, max speed)")
     if (frame := read(args.results / "e2b_partitions.csv")) is not None:
         plot_scaling(frame, out, "partitions", "e2b_partitions", "Kafka topic partitions",
                      "E2b: scaling with topic partitions (8 symbols, local[8], max speed)")

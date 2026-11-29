@@ -37,3 +37,12 @@ def test_failed_runs_are_left_out_and_std_is_over_repetitions(tmp_path):
     d = plots.agg(frame, ["engine", "days"], ["total_s"]).set_index(["engine", "days"])
     assert d.loc[("spark", 7), "total_s"] == 22.5 and d.loc[("spark", 7), "n"] == 2
     assert d.loc[("spark", 7), "total_s_std"] == pd.Series([22.0, 23.0]).std()
+
+
+def test_spread_gives_median_and_range():
+    """spread(): median, min and max per configuration (used where std would exceed the mean)."""
+    frame = pd.DataFrame({"speed": [1, 1, 1, 2], "lat": [3.0, 48.0, 9.0, 2.0]})
+    d = plots.spread(frame, ["speed"], ["lat"]).set_index("speed")
+    assert (d.loc[1, "lat"], d.loc[1, "lat_lo"], d.loc[1, "lat_hi"], d.loc[1, "n"]) == (9.0, 3.0, 48.0, 3)
+    low, high = plots.range_err(d.reset_index(), "lat")
+    assert list(low) == [6.0, 0.0] and list(high) == [39.0, 0.0]
